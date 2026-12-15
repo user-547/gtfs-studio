@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GTFS Studio — Painel de Criação e Edição GTFS</title>
+
+  <!-- Leaflet & Leaflet-Geoman (Editor GIS Online) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" />
+
+  <!-- Fonte Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Estilos do Painel -->
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- ==================== BARRA LATERAL ==================== -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-logo">
+          <i data-lucide="bus"></i>
+        </div>
+        <div>
+          <div class="brand-title">GTFS Studio</div>
+          <div class="brand-subtitle">Painel GIS &amp; Builder</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">GERAL</div>
+        <button class="nav-item active" data-view="my-feeds">
+          <i data-lucide="folder-kanban"></i>
+          <span>Meus Feeds</span>
+          <span class="nav-badge" id="badge-feeds-count">0</span>
+        </button>
+        <button class="nav-item" data-view="create-gtfs">
+          <i data-lucide="plus-circle"></i>
+          <span>Criar GTFS</span>
+        </button>
+        <button class="nav-item" data-view="import-gtfs">
+          <i data-lucide="upload-cloud"></i>
+          <span>Editar GTFS (.zip)</span>
+        </button>
+
+        <div id="active-feed-nav" class="active-feed-nav hidden">
+          <div class="nav-divider"></div>
+          <div class="nav-section-label">FEED ABERTO</div>
+          <div class="active-feed-pill">
+            <div class="active-feed-name" id="sidebar-active-feed-name">—</div>
+            <div class="active-feed-status" id="save-status-indicator">
+              <span class="dot-saved"></span> Salvo no navegador
+            </div>
+          </div>
+
+          <button class="nav-item" data-view="feed-overview">
+            <i data-lucide="layout-dashboard"></i>
+            <span>Visão Geral &amp; Exportar</span>
+          </button>
+          <button class="nav-item" data-view="feed-routes">
+            <i data-lucide="route"></i>
+            <span>Linhas &amp; Variações</span>
+            <span class="nav-badge" id="badge-routes-count">0</span>
+          </button>
+          <button class="nav-item" data-view="feed-stops">
+            <i data-lucide="map-pin"></i>
+            <span>Pontos de Ônibus</span>
+            <span class="nav-badge" id="badge-stops-count">0</span>
+          </button>
+          <button class="nav-item" data-view="feed-config">
+            <i data-lucide="sliders-horizontal"></i>
+            <span>Configurações do Feed</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-primary btn-full hidden" id="sidebar-btn-export">
+          <i data-lucide="download"></i>
+          <span>Baixar GTFS (.zip)</span>
+        </button>
+        <div class="sidebar-hint">100% local no navegador • Sem servidor</div>
+      </div>
+    </aside>
+
+    <!-- ==================== ÁREA PRINCIPAL ==================== -->
+    <main class="main-content">
+
+      <!-- VIEW 1: MEUS FEEDS -->
+      <section id="view-my-feeds" class="view active">
+        <header class="view-header">
+          <div>
+            <h1>Meus Feeds</h1>
+            <p class="subtitle">Gerencie, edite, duplique ou baixe os feeds GTFS salvos no seu painel.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-ghost" id="btn-restore-default-feed" title="Recarregar o feed padrão original do projeto">
+              <i data-lucide="rotate-ccw"></i> Restaurar Feed Base
+            </button>
+            <button class="btn btn-secondary" id="btn-import-json-backup">
+              <i data-lucide="file-up"></i> Carregar Backup (.json)
+            </button>
+            <input type="file" id="input-json-backup" accept=".json" class="hidden" />
+            <button class="btn btn-primary" data-goto="create-gtfs">
+              <i data-lucide="plus"></i> Novo Feed
+            </button>
+          </div>
+        </header>
+
+        <div id="feeds-grid" class="feeds-grid"></div>
+      </section>
+
+      <!-- VIEW 2: CRIAR GTFS -->
+      <section id="view-create-gtfs" class="view">
+        <header class="view-header">
+          <div>
+            <h1>Criar Novo GTFS</h1>
+            <p class="subtitle">Comece duplicando um feed já existente para atualizar linhas e horários, ou crie um projeto limpo do zero.</p>
+          </div>
+        </header>
+
+        <div class="create-options-grid">
+          <!-- Card A: A partir de um feed existente -->
+          <div class="card create-card">
+            <div class="create-card-icon primary">
+              <i data-lucide="copy-plus"></i>
+            </div>
+            <h2>Criar a partir de um Feed Existente</h2>
+            <p class="muted">Recomendado para atualizações de horários, novas variações, troca de nomes ou ajustes de trajeto mantendo toda a base de paradas e linhas.</p>
+            <form id="form-create-from-existing" class="form-stack">
+              <div class="form-group">
+                <label for="clone-source-select">Feed de Origem</label>
+                <select id="clone-source-select" required></select>
+              </div>
+              <div class="form-group">
+                <label for="clone-new-name">Nome do Novo Feed</label>
+                <input type="text" id="clone-new-name" placeholder="Ex: Itajaí — Revisão Janeiro 2027" required />
+              </div>
+              <div class="form-group">
+                <label for="clone-new-version">Versão do Feed (feed_version)</label>
+                <input type="text" id="clone-new-version" placeholder="Ex: 20270115" />
+              </div>
+              <div class="form-group">
+                <label for="clone-new-desc">Observações / Descrição</label>
+                <input type="text" id="clone-new-desc" placeholder="Ex: Alteração de itinerário na linha A1 e novos horários" />
+              </div>
+              <button type="submit" class="btn btn-primary btn-full">
+                <i data-lucide="sparkles"></i> Clonar e Abrir no Editor
+              </button>
+            </form>
+          </div>
+
+          <!-- Card B: Do Zero -->
+          <div class="card create-card">
+            <div class="create-card-icon neutral">
+              <i data-lucide="file-plus-2"></i>
+            </div>
+            <h2>Criar GTFS do Zero</h2>
+            <p class="muted">Inicia um projeto em branco com configurações básicas de agência e calendário para montar uma nova rede do zero.</p>
+            <form id="form-create-blank" class="form-stack">
+              <div class="form-group">
+                <label for="blank-name">Nome do Projeto / Feed</label>
+                <input type="text" id="blank-name" placeholder="Ex: Nova Operação Municipal" required />
+              </div>
+              <div class="form-group">
+                <label for="blank-agency">Nome da Operadora (agency_name)</label>
+                <input type="text" id="blank-agency" placeholder="Ex: Consórcio Transporte Coletivo" required />
+              </div>
+              <div class="form-group">
+                <label for="blank-publisher">Órgão Publicador (feed_publisher_name)</label>
+                <input type="text" id="blank-publisher" placeholder="Ex: Prefeitura Municipal" />
+              </div>
+              <div class="form-group">
+                <label for="blank-city-latlon">Centro inicial do mapa (opcional)</label>
+                <input type="text" id="blank-city-latlon" value="-26.9078, -48.6619" placeholder="lat, lon" />
+              </div>
+              <button type="submit" class="btn btn-secondary btn-full">
+                <i data-lucide="plus"></i> Criar Feed em Branco
+              </button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: IMPORTAR / EDITAR GTFS (.ZIP) -->
+      <section id="view-import-gtfs" class="view">
+        <header class="view-header">
+          <div>
+            <h1>Editar GTFS Existente (.zip)</h1>
+            <p class="subtitle">Faça upload de qualquer arquivo GTFS padrão (.zip). O painel faz a engenharia reversa completa para você editar linhas, variações, shapes, pontos e horários.</p>
+          </div>
+        </header>
+
+        <div class="card import-card">
+          <div id="zip-dropzone" class="dropzone">
+            <div class="dropzone-icon"><i data-lucide="file-archive"></i></div>
+            <h3>Arraste e solte um arquivo GTFS (.zip) aqui</h3>
+            <p class="muted">ou clique para selecionar do seu computador</p>
+            <input type="file" id="input-gtfs-zip" accept=".zip" class="hidden" />
+            <button type="button" class="btn btn-primary" id="btn-select-zip">
+              <i data-lucide="folder-open"></i> Selecionar arquivo .zip
+            </button>
+          </div>
+
+          <div id="import-progress" class="import-progress hidden">
+            <div class="spinner"></div>
+            <div id="import-progress-text">Lendo arquivos do GTFS...</div>
+          </div>
+
+          <div class="import-info-box">
+            <h4><i data-lucide="cpu"></i> O que a engenharia reversa reconstrói automaticamente:</h4>
+            <ul>
+              <li><strong>Configurações:</strong> <code>agency.txt</code>, <code>calendar.txt</code> e <code>feed_info.txt</code>.</li>
+              <li><strong>Linhas e Cores:</strong> <code>routes.txt</code> completo, com atualização em cascata automática ao renomear.</li>
+              <li><strong>Pontos de Ônibus:</strong> <code>stops.txt</code> plotado com ícones no mapa interativo.</li>
+              <li><strong>Variações e Shapes:</strong> Agrupa <code>trips.txt</code> + <code>shapes.txt</code> + sequência de <code>stop_times.txt</code> em variações editáveis (ex: IDA, VOLTA, IDA-UNIVALI).</li>
+              <li><strong>Tabela de Horários:</strong> Extrai a grade de partidas/chegadas em ordem crescente de saída para edição direta no painel.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: VISÃO GERAL & EXPORTAR FEED -->
+      <section id="view-feed-overview" class="view">
+        <header class="view-header">
+          <div>
+            <h1 id="overview-feed-title">Feed</h1>
+            <p class="subtitle" id="overview-feed-desc">—</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-overview-backup-json">
+              <i data-lucide="save"></i> Salvar Backup (.json)
+            </button>
+            <button class="btn btn-primary" id="btn-overview-export-zip">
+              <i data-lucide="download"></i> Gerar &amp; Baixar GTFS (.zip)
+            </button>
+          </div>
+        </header>
+
+        <div class="kpi-grid" id="overview-kpis"></div>
+
+        <div class="overview-two-col">
+          <div class="card">
+            <div class="card-header-row">
+              <h3><i data-lucide="shield-check"></i> Validação Rápida do Feed</h3>
+              <button class="btn btn-sm btn-ghost" id="btn-revalidate">
+                <i data-lucide="refresh-cw"></i> Revalidar
+              </button>
+            </div>
+            <div id="validation-report" class="validation-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <h3><i data-lucide="info"></i> Resumo de Vigência &amp; Publicação</h3>
+              <button class="btn btn-sm btn-ghost" data-goto="feed-config">Editar Configs</button>
+            </div>
+            <div id="overview-meta" class="meta-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: LINHAS & VARIAÇÕES (CORE EDITOR) -->
+      <section id="view-feed-routes" class="view view-fullheight">
+        <div class="routes-workspace">
+          <!-- Coluna Esquerda: Lista de Linhas -->
+          <div class="routes-list-pane">
+            <div class="pane-header">
+              <h2>Linhas</h2>
+              <button class="btn btn-sm btn-primary" id="btn-new-route" title="Criar nova linha">
+                <i data-lucide="plus"></i> Nova
+              </button>
+            </div>
+            <div class="search-box">
+              <i data-lucide="search"></i>
+              <input type="text" id="route-search-input" placeholder="Buscar linha (ex: A1, 420, Fazenda)..." />
+            </div>
+            <div id="routes-list" class="routes-list"></div>
+          </div>
+
+          <!-- Coluna Direita: Detalhe da Linha + Variações + Editor GIS / Horários -->
+          <div class="route-detail-pane">
+            <div id="route-empty-state" class="empty-state">
+              <i data-lucide="route"></i>
+              <h3>Selecione uma linha à esquerda</h3>
+              <p>Escolha uma linha para ver suas variações (IDA, VOLTA, UNIVALI...), editar o trajeto no mapa GIS, selecionar pontos de ônibus e ajustar a tabela de horários.</p>
+            </div>
+
+            <div id="route-detail-content" class="route-detail-content hidden">
+              <!-- Cabeçalho da Linha -->
+              <div class="route-top-bar">
+                <div class="route-identity">
+                  <span id="detail-route-badge" class="route-badge lg">A1</span>
+                  <div>
+                    <div class="route-title-row">
+                      <h2 id="detail-route-name">Nome da Linha</h2>
+                      <span class="code-pill" id="detail-route-id-pill">ID: A1</span>
+                    </div>
+                    <div class="route-sub-stats" id="detail-route-stats">0 variações • 0 viagens</div>
+                  </div>
+                </div>
+                <div class="header-actions">
+                  <button class="btn btn-secondary btn-sm" id="btn-edit-route">
+                    <i data-lucide="pencil"></i> Renomear / Editar Linha
+                  </button>
+                  <button class="btn btn-danger-ghost btn-sm" id="btn-delete-route" title="Excluir esta linha e todas as suas variações">
+                    <i data-lucide="trash-2"></i>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Barra de Variações da Linha -->
+              <div class="variations-bar">
+                <div class="variations-tabs" id="variations-tabs"></div>
+                <div class="variations-actions">
+                  <button class="btn btn-sm btn-secondary" id="btn-new-variation">
+                    <i data-lucide="plus"></i> Nova Variação
+                  </button>
+                </div>
+              </div>
+
+              <!-- Conteúdo da Variação Selecionada -->
+              <div id="variation-empty-state" class="empty-state compact hidden">
+                <p>Esta linha ainda não possui variações (ex: IDA / VOLTA). Clique em <strong>Nova Variação</strong> para começar.</p>
+              </div>
+
+              <div id="variation-editor" class="variation-editor hidden">
+                <!-- Sub-cabeçalho da Variação -->
+                <div class="variation-header-bar">
+                  <div class="variation-mode-tabs">
+                    <button class="subtab-btn active" data-vartab="gis">
+                      <i data-lucide="map"></i> Mapa GIS (Shape &amp; Paradas)
+                    </button>
+                    <button class="subtab-btn" data-vartab="timetable">
+                      <i data-lucide="clock"></i> Tabela de Horários
+                      <span class="pill-count" id="var-tt-count">0</span>
+                    </button>
+                  </div>
+
+                  <div class="variation-meta-controls">
+                    <div class="inline-field">
+                      <label>Letreiro (Headsign):</label>
+                      <input type="text" id="var-headsign-input" placeholder="Destino no letreiro" />
+                      <button class="btn btn-xs btn-ghost" id="btn-auto-headsign" title="Preencher automaticamente com o nome do último ponto de ônibus">
+                        <i data-lucide="wand-2"></i>
+                      </button>
+                    </div>
+                    <button class="btn btn-xs btn-ghost" id="btn-rename-variation" title="Renomear variação / shape_id">
+                      <i data-lucide="pencil"></i>
+                    </button>
+                    <button class="btn btn-xs btn-ghost" id="btn-duplicate-variation" title="Duplicar esta variação (ex: criar variante UNIVALI)">
+                      <i data-lucide="copy"></i>
+                    </button>
+                    <button class="btn btn-xs btn-danger-ghost" id="btn-delete-variation" title="Excluir variação">
+                      <i data-lucide="trash-2"></i>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- SUB-ABA A: EDITOR GIS (MAPA + LISTA DE PARADAS) -->
+                <div id="vartab-gis" class="vartab-panel active">
+                  <div class="gis-toolbar">
+                    <div class="tool-group">
+                      <button class="tool-btn active" id="tool-mode-stops" title="Clique nos pontos de ônibus no mapa na ordem da viagem">
+                        <i data-lucide="mouse-pointer-click"></i> Selecionar Paradas
+                      </button>
+                      <button class="tool-btn" id="tool-mode-shape" title="Editar ou desenhar o traçado (shape) da linha">
+                        <i data-lucide="spline"></i> <span>Editar Shape</span>
+                      </button>
+                      <button class="btn btn-xs btn-danger-ghost hidden" id="btn-delete-shape" title="Excluir o shape atual para poder desenhar um novo">
+                        <i data-lucide="trash-2"></i> Excluir Shape
+                      </button>
+                    </div>
+
+                    <div class="tool-group right">
+                      <label class="toggle-inline" title="Mostrar também pontos de ônibus que não fazem parte desta variação">
+                        <input type="checkbox" id="chk-show-all-stops" checked />
+                        <span>Todos os pontos</span>
+                      </label>
+                      <span class="shape-km-badge" id="shape-stats-badge">0.00 km • 0 vértices</span>
+                    </div>
+                  </div>
+
+                  <div class="gis-split">
+                    <div class="map-wrapper">
+                      <div id="variation-map" class="leaflet-map"></div>
+                      <div class="map-floating-hint" id="gis-mode-hint">
+                        Clique nos ícones de ponto de ônibus no mapa para adicionar à sequência da viagem.
+                      </div>
+                    </div>
+
+                    <div class="stops-sequence-panel">
+                      <div class="seq-header">
+                        <h4>Sequência de Paradas (<span id="seq-stops-count">0</span>)</h4>
+                        <div class="seq-header-actions">
+                          <button class="btn btn-xs btn-ghost" id="btn-reverse-stops" title="Inverter ordem das paradas">
+                            <i data-lucide="arrow-up-down"></i>
+                          </button>
+                          <button class="btn btn-xs btn-danger-ghost" id="btn-clear-stops" title="Limpar todas as paradas desta variação">
+                            <i data-lucide="eraser"></i>
+                          </button>
+                        </div>
+                      </div>
+                      <div id="var-stops-list" class="seq-list"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- SUB-ABA B: TABELA DE HORÁRIOS EDITÁVEL -->
+                <div id="vartab-timetable" class="vartab-panel">
+                  <div class="tt-toolbar">
+                    <div class="tt-filter-tabs" id="tt-service-filters"></div>
+                    <div class="tt-actions">
+                      <button class="btn btn-sm btn-primary" id="btn-tt-add-row">
+                        <i data-lucide="plus"></i> Adicionar Horário
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="tt-table-wrap">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th style="width: 48px;">#</th>
+                          <th style="width: 210px;">Calendário (service_id)</th>
+                          <th style="width: 150px;">Partida (HH:MM)</th>
+                          <th style="width: 150px;">Chegada (HH:MM)</th>
+                          <th style="width: 120px;">Duração</th>
+                          <th>Prévia do trip_id</th>
+                          <th style="width: 110px; text-align:right;">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody id="tt-table-body"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: PONTOS DE ÔNIBUS (STOPS) -->
+      <section id="view-feed-stops" class="view view-fullheight">
+        <div class="stops-workspace">
+          <div class="stops-list-pane">
+            <div class="pane-header">
+              <h2>Pontos de Ônibus</h2>
+              <button class="btn btn-sm btn-primary" id="btn-stops-add-mode">
+                <i data-lucide="map-pin-plus"></i> Novo Ponto
+              </button>
+            </div>
+            <div class="search-box">
+              <i data-lucide="search"></i>
+              <input type="text" id="stops-search-input" placeholder="Buscar por nome ou ID..." />
+            </div>
+            <div class="stops-pane-tools">
+              <label class="toggle-inline">
+                <input type="checkbox" id="chk-stops-drag-mode" />
+                <span>Permitir arrastar pontos no mapa</span>
+              </label>
+            </div>
+            <div id="stops-directory-list" class="stops-directory-list"></div>
+          </div>
+
+          <div class="stops-map-pane">
+            <div id="stops-map" class="leaflet-map"></div>
+            <div id="stop-inspector-card" class="stop-inspector-card hidden">
+              <div class="inspector-header">
+                <h3><i data-lucide="bus-front"></i> Editar Ponto de Ônibus</h3>
+                <button class="btn btn-xs btn-ghost" id="btn-close-stop-inspector"><i data-lucide="x"></i></button>
+              </div>
+              <form id="form-edit-stop" class="form-stack compact">
+                <input type="hidden" id="edit-stop-original-id" />
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>ID do Ponto (stop_id)</label>
+                    <input type="text" id="edit-stop-id" required />
+                  </div>
+                  <div class="form-group">
+                    <label>Linhas que passam</label>
+                    <div id="edit-stop-usage" class="usage-badges"></div>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Nome do Ponto (stop_name)</label>
+                  <input type="text" id="edit-stop-name" required />
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>Latitude</label>
+                    <input type="number" step="0.000001" id="edit-stop-lat" required />
+                  </div>
+                  <div class="form-group">
+                    <label>Longitude</label>
+                    <input type="number" step="0.000001" id="edit-stop-lon" required />
+                  </div>
+                </div>
+                <div class="inspector-actions">
+                  <button type="submit" class="btn btn-sm btn-primary">
+                    <i data-lucide="check"></i> Salvar Ponto
+                  </button>
+                  <button type="button" class="btn btn-sm btn-danger-ghost" id="btn-delete-stop">
+                    <i data-lucide="trash-2"></i> Excluir
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 7: CONFIGURAÇÕES DO FEED -->
+      <section id="view-feed-config" class="view">
+        <header class="view-header">
+          <div>
+            <h1>Configurações do Feed</h1>
+            <p class="subtitle">Edite as informações de vigência, operadoras e calendários do GTFS diretamente no painel.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="btn-save-all-configs">
+              <i data-lucide="save"></i> Salvar Configurações
+            </button>
+          </div>
+        </header>
+
+        <div class="config-stack">
+          <!-- Feed Info -->
+          <div class="card">
+            <h3><i data-lucide="file-text"></i> Informações do Feed (feed_info.txt)</h3>
+            <div class="form-grid-3">
+              <div class="form-group">
+                <label>Publicador (feed_publisher_name)</label>
+                <input type="text" id="cfg-feed-publisher-name" />
+              </div>
+              <div class="form-group">
+                <label>URL do Publicador (feed_publisher_url)</label>
+                <input type="url" id="cfg-feed-publisher-url" />
+              </div>
+              <div class="form-group">
+                <label>Idioma (feed_lang)</label>
+                <input type="text" id="cfg-feed-lang" value="pt" />
+              </div>
+              <div class="form-group">
+                <label>Início da Vigência (YYYYMMDD)</label>
+                <input type="text" id="cfg-feed-start-date" placeholder="20261203" />
+              </div>
+              <div class="form-group">
+                <label>Fim da Vigência (YYYYMMDD)</label>
+                <input type="text" id="cfg-feed-end-date" placeholder="20270204" />
+              </div>
+              <div class="form-group">
+                <label>Versão (feed_version)</label>
+                <input type="text" id="cfg-feed-version" placeholder="20261203" />
+              </div>
+              <div class="form-group">
+                <label>E-mail de Contato</label>
+                <input type="email" id="cfg-feed-contact-email" />
+              </div>
+              <div class="form-group">
+                <label>URL de Contato</label>
+                <input type="url" id="cfg-feed-contact-url" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Agency -->
+          <div class="card">
+            <div class="card-header-row">
+              <h3><i data-lucide="building-2"></i> Empresas Operadoras (agency.txt)</h3>
+              <button class="btn btn-sm btn-secondary" id="btn-add-agency">
+                <i data-lucide="plus"></i> Adicionar Operadora
+              </button>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>agency_id</th>
+                    <th>agency_name</th>
+                    <th>agency_url</th>
+                    <th>agency_timezone</th>
+                    <th>agency_lang</th>
+                    <th style="width:60px;"></th>
+                  </tr>
+                </thead>
+                <tbody id="cfg-agency-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Calendar -->
+          <div class="card">
+            <div class="card-header-row">
+              <h3><i data-lucide="calendar-days"></i> Calendários de Serviço (calendar.txt)</h3>
+              <button class="btn btn-sm btn-secondary" id="btn-add-calendar">
+                <i data-lucide="plus"></i> Adicionar Serviço
+              </button>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>service_id</th>
+                    <th class="center">Seg</th>
+                    <th class="center">Ter</th>
+                    <th class="center">Qua</th>
+                    <th class="center">Qui</th>
+                    <th class="center">Sex</th>
+                    <th class="center">Sáb</th>
+                    <th class="center">Dom</th>
+                    <th>start_date</th>
+                    <th>end_date</th>
+                    <th style="width:60px;"></th>
+                  </tr>
+                </thead>
+                <tbody id="cfg-calendar-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== MODAIS ==================== -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <!-- Modal: Criar / Editar / Renomear Linha (Cascata sempre automática) -->
+    <div id="modal-route" class="modal hidden">
+      <div class="modal-header">
+        <h3 id="modal-route-title">Editar Linha</h3>
+        <button class="btn btn-xs btn-ghost modal-close"><i data-lucide="x"></i></button>
+      </div>
+      <form id="form-modal-route" class="modal-body form-stack">
+        <input type="hidden" id="mr-original-id" />
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="mr-route-id">ID da Linha (route_id)</label>
+            <input type="text" id="mr-route-id" required placeholder="Ex: A1, 420, T3A" />
+          </div>
+          <div class="form-group">
+            <label for="mr-short-name">Código Curto (route_short_name)</label>
+            <input type="text" id="mr-short-name" required placeholder="Ex: A1" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="mr-long-name">Nome Completo (route_long_name)</label>
+          <input type="text" id="mr-long-name" required placeholder="Ex: Cordeiros / Ressacada - Via Indaial" />
+        </div>
+        <div class="form-row-3">
+          <div class="form-group">
+            <label for="mr-agency-id">Operadora</label>
+            <select id="mr-agency-id"></select>
+          </div>
+          <div class="form-group">
+            <label for="mr-color">Cor da Linha</label>
+            <div class="color-picker-wrap">
+              <input type="color" id="mr-color" value="#0074ff" />
+              <input type="text" id="mr-color-hex" value="0074ff" maxlength="6" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="mr-text-color">Cor do Texto</label>
+            <div class="color-picker-wrap">
+              <input type="color" id="mr-text-color" value="#ffffff" />
+              <input type="text" id="mr-text-color-hex" value="FFFFFF" maxlength="6" />
+            </div>
+          </div>
+        </div>
+        <div id="mr-cascade-info" class="cascade-box hidden">
+          Ao alterar o <code>route_id</code>, todas as variações, shapes e horários desta linha serão atualizados automaticamente.
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost modal-close">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar Alterações</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Modal: Criar / Renomear Variação -->
+    <div id="modal-variation" class="modal hidden">
+      <div class="modal-header">
+        <h3 id="modal-variation-title">Nova Variação</h3>
+        <button class="btn btn-xs btn-ghost modal-close"><i data-lucide="x"></i></button>
+      </div>
+      <form id="form-modal-variation" class="modal-body form-stack">
+        <input type="hidden" id="mv-original-id" />
+        <div class="form-group">
+          <label for="mv-name">Nome da Variação (ex: IDA, VOLTA, IDA-UNIVALI)</label>
+          <input type="text" id="mv-name" required placeholder="Ex: IDA-UNIVALI" />
+        </div>
+        <div class="form-group">
+          <label for="mv-id">ID da Variação / shape_id no GTFS</label>
+          <input type="text" id="mv-id" required placeholder="Ex: 420-IDA-UNIVALI" />
+          <small class="muted">Gerado automaticamente a partir da linha + variação, mas você pode ajustar.</small>
+        </div>
+        <div class="form-group">
+          <label for="mv-headsign">Letreiro (trip_headsign)</label>
+          <input type="text" id="mv-headsign" placeholder="Ex: Terminal Fazenda" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost modal-close">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar Variação</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Bibliotecas Externas via CDN (100% Client-Side) -->
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+
+  <!-- Módulos do GTFS Studio -->
+  <script src="js/storage.js"></script>
+  <script src="js/gtfs-engine.js"></script>
+  <script src="js/map-editor.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
