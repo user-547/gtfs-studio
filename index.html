@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GTFS Studio — Painel de Criação e Edição GTFS</title>
+  <title>GTFS Studio | Prefeitura de Itajaí</title>
 
-  <!-- Leaflet & Leaflet-Geoman (Editor GIS Online) -->
+  <!-- Leaflet e Leaflet-Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" />
 
-  <!-- Fonte Inter -->
+  <!-- Tipografia institucional (Source Sans 3) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Estilos do Painel -->
   <link rel="stylesheet" href="css/styles.css" />
@@ -22,17 +22,38 @@
     <!-- ==================== BARRA LATERAL ==================== -->
     <aside class="sidebar">
       <div class="sidebar-brand">
-        <div class="brand-logo">
-          <i data-lucide="bus"></i>
+        <div class="pmi-brand-lockup">
+          <!-- Bandeira oficial estilizada de Itajaí (Manual de Marca PMI) -->
+          <svg class="pmi-flag" viewBox="0 0 120 84" xmlns="http://www.w3.org/2000/svg" aria-label="Bandeira de Itajaí">
+            <rect width="120" height="84" fill="#ffe100" />
+            <!-- 4 triângulos em Azul Institucional #001a67 -->
+            <polygon points="0,0 60,42 0,42" fill="#001a67" />
+            <polygon points="60,0 120,0 60,42" fill="#001a67" />
+            <polygon points="60,42 120,42 120,84" fill="#001a67" />
+            <polygon points="60,42 60,84 0,84" fill="#001a67" />
+            <!-- Escudo central -->
+            <g transform="translate(47, 25)">
+              <path d="M0,0 H26 V19 C26,28 13,34 13,34 C13,34 0,28 0,19 Z" fill="#001a67" stroke="#ffffff" stroke-width="1.2" />
+              <rect x="0.6" y="0.6" width="24.8" height="8.5" fill="#c3c4c4" />
+              <!-- Cruz florenciada vermelha -->
+              <path d="M13,2.2 V7.6 M10.3,4.9 H15.7" stroke="#b91c1c" stroke-width="1.6" stroke-linecap="round" />
+              <!-- Faixa ondada branca -->
+              <path d="M1,18 Q7,15 13,18 T25,18" fill="none" stroke="#ffffff" stroke-width="2.4" />
+              <!-- Âncora amarela -->
+              <path d="M13,12 V27 M9.5,14.5 H16.5 M8,23 C8,27.5 18,27.5 18,23" fill="none" stroke="#ffe100" stroke-width="1.7" stroke-linecap="round" />
+            </g>
+          </svg>
+          <div class="pmi-brand-text">
+            <div class="pmi-city">Itajaí</div>
+            <div class="pmi-sub">PREFEITURA</div>
+          </div>
         </div>
-        <div>
-          <div class="brand-title">GTFS Studio</div>
-          <div class="brand-subtitle">Painel GIS &amp; Builder</div>
-        </div>
+        <div class="pmi-dept">Desenvolvimento Urbano e Habitação</div>
+        <div class="pmi-app-tag">GTFS Studio</div>
       </div>
 
       <nav class="sidebar-nav">
-        <div class="nav-section-label">GERAL</div>
+        <div class="nav-section-label">PAINEL</div>
         <button class="nav-item active" data-view="my-feeds">
           <i data-lucide="folder-kanban"></i>
           <span>Meus Feeds</span>
@@ -42,28 +63,28 @@
           <i data-lucide="plus-circle"></i>
           <span>Criar GTFS</span>
         </button>
-        <button class="nav-item" data-view="import-gtfs">
-          <i data-lucide="upload-cloud"></i>
-          <span>Editar GTFS (.zip)</span>
+        <button class="nav-item" data-view="gtfs-viewer">
+          <i data-lucide="eye"></i>
+          <span>Visualizar GTFS</span>
         </button>
 
         <div id="active-feed-nav" class="active-feed-nav hidden">
           <div class="nav-divider"></div>
-          <div class="nav-section-label">FEED ABERTO</div>
+          <div class="nav-section-label">FEED EM EDIÇÃO</div>
           <div class="active-feed-pill">
-            <div class="active-feed-name" id="sidebar-active-feed-name">—</div>
+            <div class="active-feed-name" id="sidebar-active-feed-name"></div>
             <div class="active-feed-status" id="save-status-indicator">
-              <span class="dot-saved"></span> Salvo no navegador
+              <span class="dot-saved"></span> Salvo localmente
             </div>
           </div>
 
           <button class="nav-item" data-view="feed-overview">
             <i data-lucide="layout-dashboard"></i>
-            <span>Visão Geral &amp; Exportar</span>
+            <span>Visão Geral e Exportar</span>
           </button>
           <button class="nav-item" data-view="feed-routes">
             <i data-lucide="route"></i>
-            <span>Linhas &amp; Variações</span>
+            <span>Linhas e Variações</span>
             <span class="nav-badge" id="badge-routes-count">0</span>
           </button>
           <button class="nav-item" data-view="feed-stops">
@@ -73,17 +94,16 @@
           </button>
           <button class="nav-item" data-view="feed-config">
             <i data-lucide="sliders-horizontal"></i>
-            <span>Configurações do Feed</span>
+            <span>Configurações e Feriados</span>
           </button>
         </div>
       </nav>
 
       <div class="sidebar-footer">
-        <button class="btn btn-primary btn-full hidden" id="sidebar-btn-export">
+        <button class="btn btn-accent btn-full hidden" id="sidebar-btn-export">
           <i data-lucide="download"></i>
           <span>Baixar GTFS (.zip)</span>
         </button>
-        <div class="sidebar-hint">100% local no navegador • Sem servidor</div>
       </div>
     </aside>
 
@@ -95,21 +115,23 @@
         <header class="view-header">
           <div>
             <h1>Meus Feeds</h1>
-            <p class="subtitle">Gerencie, edite, duplique ou baixe os feeds GTFS salvos no seu painel.</p>
+            <p class="subtitle">Gerencie os feeds GTFS salvos no navegador ou adicione um novo arquivo GTFS (.zip).</p>
           </div>
           <div class="header-actions">
-            <button class="btn btn-ghost" id="btn-restore-default-feed" title="Recarregar o feed padrão original do projeto">
-              <i data-lucide="rotate-ccw"></i> Restaurar Feed Base
+            <button class="btn btn-secondary" id="btn-add-feed-zip">
+              <i data-lucide="upload"></i> Adicionar Feed (.zip)
             </button>
-            <button class="btn btn-secondary" id="btn-import-json-backup">
-              <i data-lucide="file-up"></i> Carregar Backup (.json)
-            </button>
-            <input type="file" id="input-json-backup" accept=".json" class="hidden" />
+            <input type="file" id="input-gtfs-zip" accept=".zip" class="hidden" />
             <button class="btn btn-primary" data-goto="create-gtfs">
               <i data-lucide="plus"></i> Novo Feed
             </button>
           </div>
         </header>
+
+        <div id="zip-import-banner" class="import-progress hidden">
+          <div class="spinner"></div>
+          <div id="import-progress-text">Lendo arquivos do GTFS...</div>
+        </div>
 
         <div id="feeds-grid" class="feeds-grid"></div>
       </section>
@@ -119,7 +141,7 @@
         <header class="view-header">
           <div>
             <h1>Criar Novo GTFS</h1>
-            <p class="subtitle">Comece duplicando um feed já existente para atualizar linhas e horários, ou crie um projeto limpo do zero.</p>
+            <p class="subtitle">Duplique um feed existente para atualizar linhas e horários, ou inicie um projeto em branco.</p>
           </div>
         </header>
 
@@ -130,7 +152,7 @@
               <i data-lucide="copy-plus"></i>
             </div>
             <h2>Criar a partir de um Feed Existente</h2>
-            <p class="muted">Recomendado para atualizações de horários, novas variações, troca de nomes ou ajustes de trajeto mantendo toda a base de paradas e linhas.</p>
+            <p class="muted">Mantém toda a base de paradas, linhas, shapes e horários de um feed já cadastrado para você editar apenas o necessário.</p>
             <form id="form-create-from-existing" class="form-stack">
               <div class="form-group">
                 <label for="clone-source-select">Feed de Origem</label>
@@ -138,18 +160,18 @@
               </div>
               <div class="form-group">
                 <label for="clone-new-name">Nome do Novo Feed</label>
-                <input type="text" id="clone-new-name" placeholder="Ex: Itajaí — Revisão Janeiro 2027" required />
+                <input type="text" id="clone-new-name" placeholder="Ex: gtfs_itajai_202701" required />
               </div>
               <div class="form-group">
                 <label for="clone-new-version">Versão do Feed (feed_version)</label>
                 <input type="text" id="clone-new-version" placeholder="Ex: 20270115" />
               </div>
               <div class="form-group">
-                <label for="clone-new-desc">Observações / Descrição</label>
-                <input type="text" id="clone-new-desc" placeholder="Ex: Alteração de itinerário na linha A1 e novos horários" />
+                <label for="clone-new-desc">Observações</label>
+                <input type="text" id="clone-new-desc" placeholder="Ex: Atualização de horários e itinerários" />
               </div>
               <button type="submit" class="btn btn-primary btn-full">
-                <i data-lucide="sparkles"></i> Clonar e Abrir no Editor
+                <i data-lucide="copy"></i> Duplicar e Abrir no Editor
               </button>
             </form>
           </div>
@@ -160,23 +182,19 @@
               <i data-lucide="file-plus-2"></i>
             </div>
             <h2>Criar GTFS do Zero</h2>
-            <p class="muted">Inicia um projeto em branco com configurações básicas de agência e calendário para montar uma nova rede do zero.</p>
+            <p class="muted">Inicia um projeto em branco com configurações básicas de agência e calendário para montar uma nova rede.</p>
             <form id="form-create-blank" class="form-stack">
               <div class="form-group">
                 <label for="blank-name">Nome do Projeto / Feed</label>
-                <input type="text" id="blank-name" placeholder="Ex: Nova Operação Municipal" required />
+                <input type="text" id="blank-name" placeholder="Ex: gtfs_municipal_2027" required />
               </div>
               <div class="form-group">
                 <label for="blank-agency">Nome da Operadora (agency_name)</label>
-                <input type="text" id="blank-agency" placeholder="Ex: Consórcio Transporte Coletivo" required />
+                <input type="text" id="blank-agency" placeholder="Ex: Consórcio Atalaia" required />
               </div>
               <div class="form-group">
                 <label for="blank-publisher">Órgão Publicador (feed_publisher_name)</label>
-                <input type="text" id="blank-publisher" placeholder="Ex: Prefeitura Municipal" />
-              </div>
-              <div class="form-group">
-                <label for="blank-city-latlon">Centro inicial do mapa (opcional)</label>
-                <input type="text" id="blank-city-latlon" value="-26.9078, -48.6619" placeholder="lat, lon" />
+                <input type="text" id="blank-publisher" placeholder="Ex: Prefeitura Municipal de Itajaí" />
               </div>
               <button type="submit" class="btn btn-secondary btn-full">
                 <i data-lucide="plus"></i> Criar Feed em Branco
@@ -186,57 +204,99 @@
         </div>
       </section>
 
-      <!-- VIEW 3: IMPORTAR / EDITAR GTFS (.ZIP) -->
-      <section id="view-import-gtfs" class="view">
-        <header class="view-header">
-          <div>
-            <h1>Editar GTFS Existente (.zip)</h1>
-            <p class="subtitle">Faça upload de qualquer arquivo GTFS padrão (.zip). O painel faz a engenharia reversa completa para você editar linhas, variações, shapes, pontos e horários.</p>
-          </div>
-        </header>
-
-        <div class="card import-card">
-          <div id="zip-dropzone" class="dropzone">
-            <div class="dropzone-icon"><i data-lucide="file-archive"></i></div>
-            <h3>Arraste e solte um arquivo GTFS (.zip) aqui</h3>
-            <p class="muted">ou clique para selecionar do seu computador</p>
-            <input type="file" id="input-gtfs-zip" accept=".zip" class="hidden" />
-            <button type="button" class="btn btn-primary" id="btn-select-zip">
-              <i data-lucide="folder-open"></i> Selecionar arquivo .zip
+      <!-- VIEW 3: VISUALIZAR GTFS -->
+      <section id="view-gtfs-viewer" class="view view-fullheight">
+        <div class="viewer-topbar">
+          <div class="viewer-source-controls">
+            <div class="inline-field">
+              <label for="viewer-feed-select"><strong>Feed:</strong></label>
+              <select id="viewer-feed-select"></select>
+            </div>
+            <button class="btn btn-sm btn-secondary" id="btn-viewer-upload-zip">
+              <i data-lucide="folder-open"></i> Abrir arquivo .zip
+            </button>
+            <input type="file" id="input-viewer-zip" accept=".zip" class="hidden" />
+            <button class="btn btn-sm btn-ghost hidden" id="btn-viewer-save-to-feeds" title="Salvar este arquivo na lista Meus Feeds">
+              <i data-lucide="bookmark-plus"></i> Salvar em Meus Feeds
             </button>
           </div>
+          <div class="viewer-stats" id="viewer-summary-pill">Nenhum feed carregado</div>
+        </div>
 
-          <div id="import-progress" class="import-progress hidden">
-            <div class="spinner"></div>
-            <div id="import-progress-text">Lendo arquivos do GTFS...</div>
+        <div class="viewer-workspace">
+          <div class="map-wrapper">
+            <div id="viewer-map" class="leaflet-map"></div>
+            <div class="map-floating-hint" id="viewer-map-hint">
+              Clique em um ponto de ônibus no mapa para consultar os horários previstos.
+            </div>
           </div>
 
-          <div class="import-info-box">
-            <h4><i data-lucide="cpu"></i> O que a engenharia reversa reconstrói automaticamente:</h4>
-            <ul>
-              <li><strong>Configurações:</strong> <code>agency.txt</code>, <code>calendar.txt</code> e <code>feed_info.txt</code>.</li>
-              <li><strong>Linhas e Cores:</strong> <code>routes.txt</code> completo, com atualização em cascata automática ao renomear.</li>
-              <li><strong>Pontos de Ônibus:</strong> <code>stops.txt</code> plotado com ícones no mapa interativo.</li>
-              <li><strong>Variações e Shapes:</strong> Agrupa <code>trips.txt</code> + <code>shapes.txt</code> + sequência de <code>stop_times.txt</code> em variações editáveis (ex: IDA, VOLTA, IDA-UNIVALI).</li>
-              <li><strong>Tabela de Horários:</strong> Extrai a grade de partidas/chegadas em ordem crescente de saída para edição direta no painel.</li>
-            </ul>
+          <div class="viewer-drawer">
+            <!-- Estado 1: Diretório / Busca de Pontos -->
+            <div id="viewer-panel-home" class="viewer-drawer-body">
+              <div class="pane-header">
+                <h3>Pontos de Ônibus</h3>
+              </div>
+              <div class="search-box">
+                <i data-lucide="search"></i>
+                <input type="text" id="viewer-stop-search" placeholder="Buscar ponto por nome ou ID..." />
+              </div>
+              <div id="viewer-stops-list" class="viewer-list"></div>
+            </div>
+
+            <!-- Estado 2: Horários previstos no Ponto Selecionado -->
+            <div id="viewer-panel-stop" class="viewer-drawer-body hidden">
+              <div class="drawer-back-bar">
+                <button class="btn btn-xs btn-ghost" id="btn-viewer-back-stops">
+                  <i data-lucide="arrow-left"></i> Todos os pontos
+                </button>
+              </div>
+              <div class="viewer-stop-header">
+                <span class="stop-id-tag" id="viewer-sel-stop-id">1</span>
+                <div>
+                  <h3 id="viewer-sel-stop-name">Nome do Ponto</h3>
+                  <div class="muted" style="font-size:12px;" id="viewer-sel-stop-coords"></div>
+                </div>
+              </div>
+              <div class="viewer-filters-bar">
+                <select id="viewer-service-filter"></select>
+                <select id="viewer-route-filter">
+                  <option value="ALL">Todas as linhas</option>
+                </select>
+              </div>
+              <div class="viewer-subcaption">
+                Clique em uma viagem abaixo para visualizar o trajeto (shape) e todas as paradas:
+              </div>
+              <div id="viewer-stop-trips-list" class="viewer-list"></div>
+            </div>
+
+            <!-- Estado 3: Detalhe da Viagem Selecionada (Shape + Todas as Paradas) -->
+            <div id="viewer-panel-trip" class="viewer-drawer-body hidden">
+              <div class="drawer-back-bar">
+                <button class="btn btn-xs btn-ghost" id="btn-viewer-back-to-stop">
+                  <i data-lucide="arrow-left"></i> Voltar aos horários do ponto
+                </button>
+              </div>
+              <div class="viewer-trip-header" id="viewer-trip-header"></div>
+              <div class="viewer-subcaption">
+                Sequência completa de paradas desta viagem:
+              </div>
+              <div id="viewer-trip-stops-list" class="viewer-list"></div>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 4: VISÃO GERAL & EXPORTAR FEED -->
+      <!-- VIEW 4: VISÃO GERAL E EXPORTAR FEED -->
       <section id="view-feed-overview" class="view">
         <header class="view-header">
           <div>
             <h1 id="overview-feed-title">Feed</h1>
-            <p class="subtitle" id="overview-feed-desc">—</p>
+            <p class="subtitle" id="overview-feed-desc"></p>
           </div>
           <div class="header-actions">
-            <button class="btn btn-secondary" id="btn-overview-backup-json">
-              <i data-lucide="save"></i> Salvar Backup (.json)
-            </button>
             <button class="btn btn-primary" id="btn-overview-export-zip">
-              <i data-lucide="download"></i> Gerar &amp; Baixar GTFS (.zip)
+              <i data-lucide="download"></i> Gerar e Baixar GTFS (.zip)
             </button>
           </div>
         </header>
@@ -246,9 +306,9 @@
         <div class="overview-two-col">
           <div class="card">
             <div class="card-header-row">
-              <h3><i data-lucide="shield-check"></i> Validação Rápida do Feed</h3>
+              <h3><i data-lucide="shield-check"></i> Verificação do Feed</h3>
               <button class="btn btn-sm btn-ghost" id="btn-revalidate">
-                <i data-lucide="refresh-cw"></i> Revalidar
+                <i data-lucide="refresh-cw"></i> Verificar novamente
               </button>
             </div>
             <div id="validation-report" class="validation-list"></div>
@@ -256,15 +316,15 @@
 
           <div class="card">
             <div class="card-header-row">
-              <h3><i data-lucide="info"></i> Resumo de Vigência &amp; Publicação</h3>
-              <button class="btn btn-sm btn-ghost" data-goto="feed-config">Editar Configs</button>
+              <h3><i data-lucide="info"></i> Resumo de Vigência e Publicação</h3>
+              <button class="btn btn-sm btn-ghost" data-goto="feed-config">Editar Configurações</button>
             </div>
             <div id="overview-meta" class="meta-list"></div>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 5: LINHAS & VARIAÇÕES (CORE EDITOR) -->
+      <!-- VIEW 5: LINHAS E VARIAÇÕES -->
       <section id="view-feed-routes" class="view view-fullheight">
         <div class="routes-workspace">
           <!-- Coluna Esquerda: Lista de Linhas -->
@@ -287,7 +347,7 @@
             <div id="route-empty-state" class="empty-state">
               <i data-lucide="route"></i>
               <h3>Selecione uma linha à esquerda</h3>
-              <p>Escolha uma linha para ver suas variações (IDA, VOLTA, UNIVALI...), editar o trajeto no mapa GIS, selecionar pontos de ônibus e ajustar a tabela de horários.</p>
+              <p>Escolha uma linha para visualizar suas variações, editar o traçado no mapa, ordenar os pontos de ônibus e ajustar a tabela de horários.</p>
             </div>
 
             <div id="route-detail-content" class="route-detail-content hidden">
@@ -304,6 +364,9 @@
                   </div>
                 </div>
                 <div class="header-actions">
+                  <button class="btn btn-secondary btn-sm" id="btn-undo-action" disabled title="Desfazer última alteração (Ctrl+Z)">
+                    <i data-lucide="undo-2"></i> Desfazer
+                  </button>
                   <button class="btn btn-secondary btn-sm" id="btn-edit-route">
                     <i data-lucide="pencil"></i> Renomear / Editar Linha
                   </button>
@@ -325,7 +388,7 @@
 
               <!-- Conteúdo da Variação Selecionada -->
               <div id="variation-empty-state" class="empty-state compact hidden">
-                <p>Esta linha ainda não possui variações (ex: IDA / VOLTA). Clique em <strong>Nova Variação</strong> para começar.</p>
+                <p>Esta linha ainda não possui variações. Clique em <strong>Nova Variação</strong> para começar.</p>
               </div>
 
               <div id="variation-editor" class="variation-editor hidden">
@@ -333,7 +396,7 @@
                 <div class="variation-header-bar">
                   <div class="variation-mode-tabs">
                     <button class="subtab-btn active" data-vartab="gis">
-                      <i data-lucide="map"></i> Mapa GIS (Shape &amp; Paradas)
+                      <i data-lucide="map"></i> Mapa GIS (Shape e Paradas)
                     </button>
                     <button class="subtab-btn" data-vartab="timetable">
                       <i data-lucide="clock"></i> Tabela de Horários
@@ -343,16 +406,13 @@
 
                   <div class="variation-meta-controls">
                     <div class="inline-field">
-                      <label>Letreiro (Headsign):</label>
-                      <input type="text" id="var-headsign-input" placeholder="Destino no letreiro" />
-                      <button class="btn btn-xs btn-ghost" id="btn-auto-headsign" title="Preencher automaticamente com o nome do último ponto de ônibus">
-                        <i data-lucide="wand-2"></i>
-                      </button>
+                      <label for="var-headsign-input">Letreiro (Headsign):</label>
+                      <input type="text" id="var-headsign-input" placeholder="Destino exibido no letreiro" />
                     </div>
                     <button class="btn btn-xs btn-ghost" id="btn-rename-variation" title="Renomear variação / shape_id">
                       <i data-lucide="pencil"></i>
                     </button>
-                    <button class="btn btn-xs btn-ghost" id="btn-duplicate-variation" title="Duplicar esta variação (ex: criar variante UNIVALI)">
+                    <button class="btn btn-xs btn-ghost" id="btn-duplicate-variation" title="Duplicar esta variação">
                       <i data-lucide="copy"></i>
                     </button>
                     <button class="btn btn-xs btn-danger-ghost" id="btn-delete-variation" title="Excluir variação">
@@ -405,6 +465,7 @@
                           </button>
                         </div>
                       </div>
+                      <div class="seq-drag-tip">Arraste os itens para reordenar as paradas</div>
                       <div id="var-stops-list" class="seq-list"></div>
                     </div>
                   </div>
@@ -463,6 +524,9 @@
                 <input type="checkbox" id="chk-stops-drag-mode" />
                 <span>Permitir arrastar pontos no mapa</span>
               </label>
+              <button class="btn btn-xs btn-secondary" id="btn-undo-stops" disabled>
+                <i data-lucide="undo-2"></i> Desfazer alteração
+              </button>
             </div>
             <div id="stops-directory-list" class="stops-directory-list"></div>
           </div>
@@ -514,12 +578,12 @@
         </div>
       </section>
 
-      <!-- VIEW 7: CONFIGURAÇÕES DO FEED -->
+      <!-- VIEW 7: CONFIGURAÇÕES DO FEED E FERIADOS -->
       <section id="view-feed-config" class="view">
         <header class="view-header">
           <div>
-            <h1>Configurações do Feed</h1>
-            <p class="subtitle">Edite as informações de vigência, operadoras e calendários do GTFS diretamente no painel.</p>
+            <h1>Configurações e Feriados</h1>
+            <p class="subtitle">Gerencie vigência, operadoras, calendários regulares e exceções de feriados (calendar_dates.txt).</p>
           </div>
           <div class="header-actions">
             <button class="btn btn-primary" id="btn-save-all-configs">
@@ -622,6 +686,39 @@
               </table>
             </div>
           </div>
+
+          <!-- Calendar Dates (Feriados e Exceções) -->
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3><i data-lucide="calendar-off"></i> Feriados e Exceções de Operação (calendar_dates.txt)</h3>
+                <p class="muted" style="font-size:12.5px; margin-top:2px;">
+                  Suspenda um calendário em um feriado (tipo 2) ou ative outra grade no lugar (tipo 1).
+                </p>
+              </div>
+              <div class="header-actions">
+                <button class="btn btn-sm btn-secondary" id="btn-holiday-swap">
+                  <i data-lucide="arrow-left-right"></i> Trocar Grade em Feriado
+                </button>
+                <button class="btn btn-sm btn-primary" id="btn-add-cal-date">
+                  <i data-lucide="plus"></i> Adicionar Exceção
+                </button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width: 190px;">Data</th>
+                    <th style="width: 240px;">Calendário (service_id)</th>
+                    <th>Tipo de Exceção (exception_type)</th>
+                    <th style="width: 60px;"></th>
+                  </tr>
+                </thead>
+                <tbody id="cfg-caldates-tbody"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -629,8 +726,8 @@
 
   <!-- ==================== MODAIS ==================== -->
   <div id="modal-backdrop" class="modal-backdrop hidden">
-    <!-- Modal: Criar / Editar / Renomear Linha (Cascata sempre automática) -->
-    <div id="modal-route" class="modal hidden">
+    <!-- Modal: Criar / Editar / Renomear Linha (Largura ampla para não cortar cores) -->
+    <div id="modal-route" class="modal modal-wide hidden">
       <div class="modal-header">
         <h3 id="modal-route-title">Editar Linha</h3>
         <button class="btn btn-xs btn-ghost modal-close"><i data-lucide="x"></i></button>
@@ -651,7 +748,7 @@
           <label for="mr-long-name">Nome Completo (route_long_name)</label>
           <input type="text" id="mr-long-name" required placeholder="Ex: Cordeiros / Ressacada - Via Indaial" />
         </div>
-        <div class="form-row-3">
+        <div class="form-row-route-props">
           <div class="form-group">
             <label for="mr-agency-id">Operadora</label>
             <select id="mr-agency-id"></select>
@@ -659,8 +756,8 @@
           <div class="form-group">
             <label for="mr-color">Cor da Linha</label>
             <div class="color-picker-wrap">
-              <input type="color" id="mr-color" value="#0074ff" />
-              <input type="text" id="mr-color-hex" value="0074ff" maxlength="6" />
+              <input type="color" id="mr-color" value="#001a67" />
+              <input type="text" id="mr-color-hex" value="001A67" maxlength="6" />
             </div>
           </div>
           <div class="form-group">
@@ -696,7 +793,7 @@
         <div class="form-group">
           <label for="mv-id">ID da Variação / shape_id no GTFS</label>
           <input type="text" id="mv-id" required placeholder="Ex: 420-IDA-UNIVALI" />
-          <small class="muted">Gerado automaticamente a partir da linha + variação, mas você pode ajustar.</small>
+          <small class="muted">Gerado a partir da linha e variação, podendo ser ajustado.</small>
         </div>
         <div class="form-group">
           <label for="mv-headsign">Letreiro (trip_headsign)</label>
@@ -708,12 +805,43 @@
         </div>
       </form>
     </div>
+
+    <!-- Modal: Trocar Grade em Feriado -->
+    <div id="modal-holiday-swap" class="modal hidden">
+      <div class="modal-header">
+        <h3>Trocar Operação em Feriado</h3>
+        <button class="btn btn-xs btn-ghost modal-close"><i data-lucide="x"></i></button>
+      </div>
+      <form id="form-holiday-swap" class="modal-body form-stack">
+        <p class="muted" style="font-size:13px;">
+          Cria automaticamente a regra dupla no <code>calendar_dates.txt</code> para substituir a operação normal de um dia por outra grade (ex: suspender <strong>dias_uteis</strong> e operar como <strong>domingo</strong>).
+        </p>
+        <div class="form-group">
+          <label for="hs-date">Data do Feriado</label>
+          <input type="date" id="hs-date" required />
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="hs-remove-svc">Suspender calendário (Tipo 2)</label>
+            <select id="hs-remove-svc" required></select>
+          </div>
+          <div class="form-group">
+            <label for="hs-add-svc">Operar com calendário (Tipo 1)</label>
+            <select id="hs-add-svc"></select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost modal-close">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Aplicar Exceção</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <!-- Bibliotecas Externas via CDN (100% Client-Side) -->
+  <!-- Bibliotecas Externas via CDN -->
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js"></script>

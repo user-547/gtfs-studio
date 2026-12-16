@@ -1,6 +1,6 @@
 /**
- * storage.js — Persistência local de feeds GTFS usando IndexedDB
- * Suporta dezenas/centenas de MB no navegador sem limite de 5 MB do localStorage.
+ * storage.js
+ * Persistencia local de feeds GTFS usando IndexedDB
  */
 
 const FeedStorage = (() => {
@@ -41,13 +41,22 @@ const FeedStorage = (() => {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(id);
-      req.onsuccess = () => resolve(req.result || null);
+      req.onsuccess = () => {
+        const f = req.result || null;
+        if (f && !Array.isArray(f.calendar_dates)) {
+          f.calendar_dates = [];
+        }
+        resolve(f);
+      };
       req.onerror = () => reject(req.error);
     });
   }
 
   async function saveFeed(feed) {
     feed.updatedAt = new Date().toISOString();
+    if (!Array.isArray(feed.calendar_dates)) {
+      feed.calendar_dates = [];
+    }
     const db = await openDB();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -67,36 +76,10 @@ const FeedStorage = (() => {
     });
   }
 
-  async function fetchDefaultFeedJson() {
-    const resp = await fetch('data/default_feed.json');
-    if (!resp.ok) {
-      throw new Error('Não foi possível carregar data/default_feed.json. Verifique se está rodando via servidor HTTP (ex: localhost:8000 ou GitHub Pages).');
-    }
-    return await resp.json();
-  }
-
-  async function ensureDefaultFeedLoaded(forceRestore = false) {
-    const existing = await getAllFeeds();
-    if (!forceRestore && existing.length > 0) {
-      return existing;
-    }
-    try {
-      const defFeed = await fetchDefaultFeedJson();
-      defFeed.updatedAt = new Date().toISOString();
-      await saveFeed(defFeed);
-      return await getAllFeeds();
-    } catch (err) {
-      console.warn(err.message);
-      return existing;
-    }
-  }
-
   return {
     getAllFeeds,
     getFeed,
     saveFeed,
-    deleteFeed,
-    ensureDefaultFeedLoaded,
-    fetchDefaultFeedJson
+    deleteFeed
   };
 })();

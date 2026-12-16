@@ -1,13 +1,11 @@
 /**
- * gtfs-engine.js — Motor GTFS 100% Client-Side
- * - Engenharia Reversa (.zip GTFS -> modelo interno do painel)
- * - Exportação (modelo interno -> .zip GTFS válido com interpolação de stop_times)
- * - Ordenação crescente automática de horários pela partida (departure)
- * - Validador rápido
+ * gtfs-engine.js
+ * Leitura e geracao de arquivos GTFS (.zip), ordenacao de horarios,
+ * suporte a calendar_dates.txt, calculo de passagem nos pontos e validacao.
  */
 
 const GtfsEngine = (() => {
-  // ==================== UTILITÁRIOS DE TEMPO E DISTÂNCIA ====================
+  // ==================== UTILITARIOS DE TEMPO E DISTANCIA ====================
 
   function timeToSeconds(str) {
     if (!str) return null;
@@ -30,7 +28,7 @@ const GtfsEngine = (() => {
 
   function secondsToHHMM(totalSec) {
     const sec = Math.max(0, Math.round(totalSec));
-    const h = Math.floor(sec / 3600) % 24;
+    const h = Math.floor(sec / 3600);
     const m = Math.floor((sec % 3600) / 60);
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
@@ -117,7 +115,7 @@ const GtfsEngine = (() => {
     }, { newline: '\n' });
   }
 
-  // ==================== ENGENHARIA REVERSA DE GTFS (.ZIP) ====================
+  // ==================== LEITURA DE GTFS (.ZIP) ====================
 
   async function importGtfsZip(file, onProgress = () => {}) {
     onProgress('Descompactando arquivo .zip...');
@@ -133,9 +131,10 @@ const GtfsEngine = (() => {
       return await entry.async('string');
     }
 
-    onProgress('Lendo agency.txt, calendar.txt e feed_info.txt...');
+    onProgress('Lendo agency.txt, calendar.txt, calendar_dates.txt e feed_info.txt...');
     const agencyRows = parseCsvText(await readTxt('agency.txt'));
     const calendarRows = parseCsvText(await readTxt('calendar.txt'));
+    const calendarDatesRows = parseCsvText(await readTxt('calendar_dates.txt'));
     const feedInfoRows = parseCsvText(await readTxt('feed_info.txt'));
     const routesRows = parseCsvText(await readTxt('routes.txt'));
     const stopsRows = parseCsvText(await readTxt('stops.txt'));
@@ -146,10 +145,10 @@ const GtfsEngine = (() => {
     const stopTimesRows = parseCsvText(await readTxt('stop_times.txt'));
 
     if (!routesRows.length && !stopsRows.length) {
-      throw new Error('Arquivo .zip não parece ser um GTFS válido (routes.txt ou stops.txt não encontrados).');
+      throw new Error('Arquivo .zip nao parece ser um GTFS valido (routes.txt ou stops.txt nao encontrados).');
     }
 
-    onProgress('Reconstruindo geometrias de shapes...');
+    onProgress('Carregando geometrias de shapes...');
     const shapesMap = new Map();
     for (const r of shapesRows) {
       const sid = String(r.shape_id || '').trim();
@@ -167,7 +166,7 @@ const GtfsEngine = (() => {
       shapesCoordsMap.set(sid, pts.map((p) => [p.lat, p.lon]));
     }
 
-    onProgress('Reconstruindo sequências de paradas e horários...');
+    onProgress('Agrupando itinerarios e horarios...');
     const stByTrip = new Map();
     for (const r of stopTimesRows) {
       const tid = String(r.trip_id || '').trim();
@@ -245,7 +244,7 @@ const GtfsEngine = (() => {
           agency_timezone: r.agency_timezone || 'America/Sao_Paulo',
           agency_lang: r.agency_lang || 'pt'
         }))
-      : [{ agency_id: 'AGENCY_MAIN', agency_name: 'Operadora', agency_url: 'https://exemplo.com', agency_timezone: 'America/Sao_Paulo', agency_lang: 'pt' }];
+      : [{ agency_id: 'AGENCY_MAIN', agency_name: 'Operadora', agency_url: 'https://itajai.sc.gov.br/', agency_timezone: 'America/Sao_Paulo', agency_lang: 'pt' }];
 
     const calendar = calendarRows.map((r) => ({
       service_id: r.service_id || 'dias_uteis',
@@ -259,6 +258,14 @@ const GtfsEngine = (() => {
       start_date: r.start_date || '20260101',
       end_date: r.end_date || '20261231'
     }));
+
+    const calendar_dates = calendarDatesRows
+      .map((r) => ({
+        service_id: String(r.service_id || '').trim(),
+        date: String(r.date || '').trim(),
+        exception_type: parseInt(r.exception_type, 10) === 1 ? 1 : 2
+      }))
+      .filter((cd) => cd.service_id && cd.date);
 
     const fi = feedInfoRows[0] || {};
     const feed_info = {
@@ -278,7 +285,7 @@ const GtfsEngine = (() => {
       route_short_name: String(r.route_short_name || r.route_id || '').trim(),
       route_long_name: String(r.route_long_name || '').trim(),
       route_type: String(r.route_type || '3').trim(),
-      route_color: String(r.route_color || '0074ff').replace('#', '').trim(),
+      route_color: String(r.route_color || '001a67').replace('#', '').trim(),
       route_text_color: String(r.route_text_color || 'FFFFFF').replace('#', '').trim()
     }));
 
@@ -294,13 +301,13 @@ const GtfsEngine = (() => {
 
     return {
       id: generateId('feed'),
-      name: `${cleanFileName} (Importado)`,
-      description: `Importado de ${file.name} (${routes.length} linhas, ${variations.length} variações, ${stops.length} pontos).`,
+      name: cleanFileName,
+      description: `${routes.length} linhas, ${variations.length} variações, ${stops.length} pontos de ônibus.`,
       createdAt: nowIso,
       updatedAt: nowIso,
-      isDefault: false,
       agency,
       calendar,
+      calendar_dates,
       feed_info,
       routes,
       stops,
@@ -308,7 +315,7 @@ const GtfsEngine = (() => {
     };
   }
 
-  // ==================== EXPORTAÇÃO PARA GTFS (.ZIP) ====================
+  // ==================== EXPORTACAO PARA GTFS (.ZIP) ====================
 
   async function exportGtfsZip(feed) {
     const zip = new JSZip();
@@ -323,24 +330,32 @@ const GtfsEngine = (() => {
     const calHeaders = ['service_id', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'start_date', 'end_date'];
     zip.file('calendar.txt', toCsvText(calHeaders, feed.calendar));
 
-    // 3. feed_info.txt
+    // 3. calendar_dates.txt (quando houver excecoes/feriados cadastrados)
+    const calDates = (feed.calendar_dates || [])
+      .filter((cd) => cd.service_id && cd.date)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.service_id).localeCompare(String(b.service_id)));
+    if (calDates.length > 0) {
+      zip.file('calendar_dates.txt', toCsvText(['service_id', 'date', 'exception_type'], calDates));
+    }
+
+    // 4. feed_info.txt
     const fiHeaders = ['feed_publisher_name', 'feed_publisher_url', 'feed_lang', 'feed_start_date', 'feed_end_date', 'feed_version', 'feed_contact_email', 'feed_contact_url'];
     zip.file('feed_info.txt', toCsvText(fiHeaders, [feed.feed_info]));
 
-    // 4. routes.txt
+    // 5. routes.txt
     const routeHeaders = ['route_id', 'agency_id', 'route_short_name', 'route_long_name', 'route_type', 'route_color', 'route_text_color'];
     const cleanRoutes = feed.routes.map((r) => ({
       ...r,
-      route_color: String(r.route_color || '0074ff').replace('#', ''),
+      route_color: String(r.route_color || '001a67').replace('#', ''),
       route_text_color: String(r.route_text_color || 'FFFFFF').replace('#', '')
     }));
     zip.file('routes.txt', toCsvText(routeHeaders, cleanRoutes));
 
-    // 5. stops.txt
+    // 6. stops.txt
     const stopHeaders = ['stop_id', 'stop_name', 'stop_lat', 'stop_lon'];
     zip.file('stops.txt', toCsvText(stopHeaders, feed.stops));
 
-    // 6. trips.txt, stop_times.txt, shapes.txt (mesma lógica de interpolação do gtfs_builder.py)
+    // 7. trips.txt, stop_times.txt, shapes.txt
     const tripsOut = [];
     const stopTimesOut = [];
     const shapesOut = [];
@@ -427,7 +442,94 @@ const GtfsEngine = (() => {
     return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   }
 
-  // ==================== VALIDAÇÃO RÁPIDA ====================
+  // ==================== CALCULO DE VIAGENS PARA O VISUALIZADOR ====================
+
+  function buildStopScheduleIndex(feed) {
+    const stopsMap = new Map(feed.stops.map((s) => [String(s.stop_id), s]));
+    const routesMap = new Map(feed.routes.map((r) => [String(r.route_id), r]));
+    const byStop = new Map();
+
+    for (const v of (feed.variations || [])) {
+      const validStops = (v.stop_ids || []).map(String).filter((sid) => stopsMap.has(sid));
+      if (!validStops.length) continue;
+
+      const cumDist = [0];
+      let totalDist = 0;
+      for (let i = 0; i < validStops.length - 1; i++) {
+        const sA = stopsMap.get(validStops[i]);
+        const sB = stopsMap.get(validStops[i + 1]);
+        totalDist += haversineMeters(sA.stop_lat, sA.stop_lon, sB.stop_lat, sB.stop_lon);
+        cumDist.push(totalDist);
+      }
+
+      const route = routesMap.get(String(v.route_id)) || {
+        route_id: v.route_id,
+        route_short_name: v.route_id,
+        route_long_name: '',
+        route_color: '001a67',
+        route_text_color: 'FFFFFF'
+      };
+      const lastStop = stopsMap.get(validStops[validStops.length - 1]);
+      const headsign = (v.headsign && v.headsign.trim()) ? v.headsign.trim() : cleanStopHeadsign(lastStop?.stop_name);
+      const orderedTT = sortTimetable([...(v.timetable || [])]);
+
+      orderedTT.forEach((row, ttIdx) => {
+        const tStart = timeToSeconds(row.departure);
+        let tEnd = timeToSeconds(row.arrival);
+        if (tStart === null || tEnd === null) return;
+        if (tEnd < tStart) tEnd += 86400;
+        const duration = tEnd - tStart;
+
+        const stopTimeline = validStops.map((sid, idx) => {
+          const prop = totalDist > 0
+            ? cumDist[idx] / totalDist
+            : (validStops.length > 1 ? idx / (validStops.length - 1) : 0);
+          const sec = tStart + duration * prop;
+          return {
+            stop_id: sid,
+            stop_sequence: idx + 1,
+            time_sec: sec,
+            time_hhmm: secondsToHHMM(sec)
+          };
+        });
+
+        const tripRecord = {
+          uid: `${v.id}__${row.service_id}__${row.departure}__${ttIdx}`,
+          variation_id: v.id,
+          variation_name: v.name || v.id,
+          route_id: route.route_id,
+          route_short_name: route.route_short_name,
+          route_long_name: route.route_long_name,
+          route_color: route.route_color || '001a67',
+          route_text_color: route.route_text_color || 'FFFFFF',
+          service_id: row.service_id,
+          headsign,
+          departure: row.departure,
+          arrival: row.arrival,
+          shape: v.shape || [],
+          stopTimeline
+        };
+
+        stopTimeline.forEach((stItem) => {
+          if (!byStop.has(stItem.stop_id)) byStop.set(stItem.stop_id, []);
+          byStop.get(stItem.stop_id).push({
+            atStopSec: stItem.time_sec,
+            atStopHHMM: stItem.time_hhmm,
+            stopSequence: stItem.stop_sequence,
+            trip: tripRecord
+          });
+        });
+      });
+    }
+
+    for (const list of byStop.values()) {
+      list.sort((a, b) => a.atStopSec - b.atStopSec);
+    }
+
+    return byStop;
+  }
+
+  // ==================== VERIFICACAO DO FEED ====================
 
   function validateFeed(feed) {
     const items = [];
@@ -469,6 +571,12 @@ const GtfsEngine = (() => {
       }
     }
 
+    for (const cd of (feed.calendar_dates || [])) {
+      if (!serviceIds.has(cd.service_id)) {
+        items.push({ level: 'error', msg: `Exceção de feriado na data ${cd.date} usa service_id inexistente "${cd.service_id}".` });
+      }
+    }
+
     if (missingShape) items.push({ level: 'warn', msg: `${missingShape} variação(ões) sem traçado de shape desenhado.` });
     if (missingStops) items.push({ level: 'error', msg: `${missingStops} variação(ões) com menos de 2 pontos de ônibus selecionados.` });
     if (missingTT) items.push({ level: 'warn', msg: `${missingTT} variação(ões) sem nenhum horário na tabela.` });
@@ -477,13 +585,13 @@ const GtfsEngine = (() => {
 
     const unusedStops = feed.stops.length - usedStops.size;
     if (unusedStops > 0) {
-      items.push({ level: 'warn', msg: `${unusedStops} ponto(s) de ônibus cadastrados não são usados por nenhuma linha no momento.` });
+      items.push({ level: 'warn', msg: `${unusedStops} ponto(s) de ônibus cadastrados não estão vinculados a nenhuma linha.` });
     }
 
     if (!items.length) {
-      items.push({ level: 'ok', msg: 'Tudo certo! Nenhum erro estrutural encontrado. Seu GTFS está pronto para exportação.' });
+      items.push({ level: 'ok', msg: 'Nenhum erro estrutural encontrado. O GTFS está pronto para exportação.' });
     } else if (!items.some((i) => i.level === 'error')) {
-      items.unshift({ level: 'ok', msg: 'Sem erros críticos! Existem apenas avisos leves abaixo.' });
+      items.unshift({ level: 'ok', msg: 'Sem erros críticos. Verifique apenas os avisos abaixo.' });
     }
 
     return items;
@@ -502,6 +610,7 @@ const GtfsEngine = (() => {
     generateId,
     importGtfsZip,
     exportGtfsZip,
+    buildStopScheduleIndex,
     validateFeed
   };
 })();

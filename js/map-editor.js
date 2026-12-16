@@ -1,20 +1,27 @@
 /**
- * map-editor.js — Editor GIS Online com Leaflet + Leaflet-Geoman
- * - Ícones SVG customizados de Ponto de Ônibus (numerados na sequência da variação)
- * - Edição de vértices de shapes (arrastar, inserir, excluir vértices) via Leaflet-Geoman
- * - Desenho livre de shapes do zero
- * - Seleção visual de paradas sobrepostas ao shape
- * - Mapa dedicado de gestão de Pontos de Ônibus (criar, arrastar, inspecionar)
+ * map-editor.js
+ * Mapas interativos com Leaflet e Leaflet-Geoman
+ * - Mapa base claro oficial da Esri (World_Light_Gray_Base + World_Light_Gray_Reference)
+ * - Icones SVG de ponto de onibus
+ * - Editor de shapes e paradas, gestao de pontos e visualizador GTFS
  */
 
 const MapEditor = (() => {
   const BUS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/><circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/></svg>`;
 
   function createBaseLayers() {
-    const cartoLight = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+    const esriGrayBase = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '&copy; Esri',
+      maxNativeZoom: 16,
       maxZoom: 20
     });
+    const esriGrayLabels = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '&copy; Esri',
+      maxNativeZoom: 16,
+      maxZoom: 20
+    });
+    const esriLightGroup = L.layerGroup([esriGrayBase, esriGrayLabels]);
+
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
       maxZoom: 19
@@ -23,17 +30,18 @@ const MapEditor = (() => {
       attribution: '&copy; Esri',
       maxZoom: 19
     });
+
     return {
-      defaultLayer: cartoLight,
+      defaultLayer: esriLightGroup,
       all: {
-        'Mapa Claro (Carto)': cartoLight,
+        'Mapa Claro (Esri)': esriLightGroup,
         'OpenStreetMap': osm,
         'Satélite (Esri)': satellite
       }
     };
   }
 
-  function makeBusStopIcon({ selected = false, seqLabel = '', color = '#2563eb' } = {}) {
+  function makeBusStopIcon({ selected = false, seqLabel = '', color = '#001a67' } = {}) {
     const size = selected ? 28 : 22;
     const style = selected ? `background:${color};` : '';
     const badgeHtml = selected && seqLabel
@@ -47,13 +55,12 @@ const MapEditor = (() => {
     });
   }
 
-  // ==================== MAPA 1: EDITOR DE VARIAÇÃO (SHAPE + PARADAS) ====================
+  // ==================== MAPA 1: EDITOR DE VARIACAO (SHAPE + PARADAS) ====================
   let varMap = null;
   let varShapeCasing = null;
   let varShapeLine = null;
   let varEndpointsGroup = null;
   let varStopsGroup = null;
-  let varCurrentMode = 'stops'; // 'stops' | 'edit-shape' | 'draw-shape'
   let varCallbacks = {
     onStopToggle: null,
     onShapeChanged: null
@@ -80,7 +87,6 @@ const MapEditor = (() => {
     varEndpointsGroup = L.layerGroup().addTo(varMap);
     varStopsGroup = L.layerGroup().addTo(varMap);
 
-    // Quando o usuário terminar de desenhar um shape livre do zero
     varMap.on('pm:create', (e) => {
       if (e.shape === 'Line' && e.layer) {
         const latlngs = e.layer.getLatLngs();
@@ -101,16 +107,14 @@ const MapEditor = (() => {
 
   function renderVariation({
     variation,
-    routeColor = '2563eb',
+    routeColor = '001a67',
     allStops = [],
     showAllStops = true,
     mode = 'stops',
     fitBounds = false
   }) {
     if (!varMap || !variation) return;
-    varCurrentMode = mode;
 
-    // Limpar modos ativos do Geoman
     varMap.pm.disableDraw();
     if (varShapeLine) {
       try { varShapeLine.pm.disable(); } catch (_) {}
@@ -127,12 +131,11 @@ const MapEditor = (() => {
     const hexColor = routeColor.startsWith('#') ? routeColor : `#${routeColor}`;
     const shapeCoords = variation.shape || [];
 
-    // 1. Renderizar Shape
     if (shapeCoords.length >= 2) {
       varShapeCasing = L.polyline(shapeCoords, {
         color: '#ffffff',
         weight: 8,
-        opacity: 0.9,
+        opacity: 0.92,
         interactive: false
       }).addTo(varMap);
 
@@ -142,14 +145,13 @@ const MapEditor = (() => {
         opacity: 0.95
       }).addTo(varMap);
 
-      // Marcadores de Início e Fim do Shape
       const startPt = shapeCoords[0];
       const endPt = shapeCoords[shapeCoords.length - 1];
       L.circleMarker(startPt, {
         radius: 6,
         color: '#ffffff',
         weight: 2,
-        fillColor: '#16a34a',
+        fillColor: '#15803d',
         fillOpacity: 1
       }).bindTooltip('Início do Shape', { direction: 'top' }).addTo(varEndpointsGroup);
 
@@ -157,7 +159,7 @@ const MapEditor = (() => {
         radius: 6,
         color: '#ffffff',
         weight: 2,
-        fillColor: '#dc2626',
+        fillColor: '#c81e1e',
         fillOpacity: 1
       }).bindTooltip('Fim do Shape', { direction: 'top' }).addTo(varEndpointsGroup);
 
@@ -189,7 +191,6 @@ const MapEditor = (() => {
       });
     }
 
-    // 2. Mapear quais paradas fazem parte da variação (suporta múltiplas passagens no mesmo ponto)
     const seqMap = new Map();
     (variation.stop_ids || []).forEach((sid, idx) => {
       const key = String(sid);
@@ -197,7 +198,6 @@ const MapEditor = (() => {
       seqMap.get(key).push(idx + 1);
     });
 
-    // 3. Plotar pontos de ônibus com ícones de ponto de ônibus
     const stopsInteractive = (mode === 'stops');
     const boundsPts = [...shapeCoords];
 
@@ -222,7 +222,7 @@ const MapEditor = (() => {
       });
 
       const tooltipText = isSelected
-        ? `<strong>#${seqList.join(', #')} • ${stop.stop_name}</strong><br><small>ID: ${stop.stop_id} • Clique p/ remover (Shift+Clique p/ repetir)</small>`
+        ? `<strong>#${seqList.join(', #')} • ${stop.stop_name}</strong><br><small>ID: ${stop.stop_id} • Clique para remover (Shift+Clique para repetir)</small>`
         : `<strong>${stop.stop_name}</strong><br><small>ID: ${stop.stop_id} • Clique para adicionar à viagem</small>`;
 
       marker.bindTooltip(tooltipText, { direction: 'top', offset: [0, -10] });
@@ -254,7 +254,7 @@ const MapEditor = (() => {
     if (varMap) setTimeout(() => varMap.invalidateSize(), 60);
   }
 
-  // ==================== MAPA 2: GESTÃO GLOBAL DE PONTOS DE ÔNIBUS ====================
+  // ==================== MAPA 2: GESTAO DE PONTOS DE ONIBUS ====================
   let stopsMap = null;
   let stopsLayerGroup = null;
   let stopsAddMode = false;
@@ -313,7 +313,7 @@ const MapEditor = (() => {
       const icon = makeBusStopIcon({
         selected: isSel,
         seqLabel: isSel ? stop.stop_id : '',
-        color: '#2563eb'
+        color: '#001a67'
       });
 
       const marker = L.marker([stop.stop_lat, stop.stop_lon], {
@@ -361,6 +361,161 @@ const MapEditor = (() => {
     if (stopsMap) setTimeout(() => stopsMap.invalidateSize(), 60);
   }
 
+  // ==================== MAPA 3: VISUALIZADOR GTFS ====================
+  let viewerMap = null;
+  let viewerShapeGroup = null;
+  let viewerStopsGroup = null;
+  let viewerCallbacks = {
+    onSelectStop: null
+  };
+
+  function initViewerMap(containerId, callbacks = {}) {
+    viewerCallbacks = callbacks;
+    if (viewerMap) {
+      setTimeout(() => viewerMap.invalidateSize(), 60);
+      return viewerMap;
+    }
+
+    const base = createBaseLayers();
+    viewerMap = L.map(containerId, {
+      center: [-26.9078, -48.6619],
+      zoom: 13,
+      layers: [base.defaultLayer]
+    });
+
+    L.control.layers(base.all, null, { position: 'topright' }).addTo(viewerMap);
+    viewerShapeGroup = L.layerGroup().addTo(viewerMap);
+    viewerStopsGroup = L.layerGroup().addTo(viewerMap);
+
+    return viewerMap;
+  }
+
+  function renderViewerMap({
+    allStops = [],
+    selectedStopId = null,
+    selectedTrip = null,
+    fitBounds = false
+  }) {
+    if (!viewerMap) return;
+    viewerShapeGroup.clearLayers();
+    viewerStopsGroup.clearLayers();
+
+    const stopsMap = new Map(allStops.map((s) => [String(s.stop_id), s]));
+    const boundsPts = [];
+
+    if (selectedTrip) {
+      const hexColor = `#${String(selectedTrip.route_color || '001a67').replace('#', '')}`;
+      const shapeCoords = selectedTrip.shape || [];
+
+      if (shapeCoords.length >= 2) {
+        L.polyline(shapeCoords, {
+          color: '#ffffff',
+          weight: 8,
+          opacity: 0.92,
+          interactive: false
+        }).addTo(viewerShapeGroup);
+
+        L.polyline(shapeCoords, {
+          color: hexColor,
+          weight: 5,
+          opacity: 0.95,
+          interactive: false
+        }).addTo(viewerShapeGroup);
+
+        L.circleMarker(shapeCoords[0], {
+          radius: 6,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#15803d',
+          fillOpacity: 1
+        }).bindTooltip('Início da viagem', { direction: 'top' }).addTo(viewerShapeGroup);
+
+        L.circleMarker(shapeCoords[shapeCoords.length - 1], {
+          radius: 6,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#c81e1e',
+          fillOpacity: 1
+        }).bindTooltip('Fim da viagem', { direction: 'top' }).addTo(viewerShapeGroup);
+
+        boundsPts.push(...shapeCoords);
+      }
+
+      // Mostrar somente as paradas desta viagem com ordem e horario previsto
+      (selectedTrip.stopTimeline || []).forEach((stItem) => {
+        const stop = stopsMap.get(String(stItem.stop_id));
+        if (!stop) return;
+        boundsPts.push([stop.stop_lat, stop.stop_lon]);
+
+        const isOriginStop = String(stop.stop_id) === String(selectedStopId);
+        const icon = makeBusStopIcon({
+          selected: true,
+          seqLabel: String(stItem.stop_sequence),
+          color: isOriginStop ? '#ee8c00' : hexColor
+        });
+
+        const marker = L.marker([stop.stop_lat, stop.stop_lon], {
+          icon,
+          zIndexOffset: isOriginStop ? 800 : 600
+        });
+
+        marker.bindTooltip(
+          `<strong>#${stItem.stop_sequence} (${stItem.time_hhmm}) • ${stop.stop_name}</strong><br><small>ID: ${stop.stop_id}</small>`,
+          { direction: 'top', offset: [0, -10] }
+        );
+
+        marker.on('click', () => {
+          if (viewerCallbacks.onSelectStop) viewerCallbacks.onSelectStop(stop.stop_id);
+        });
+
+        marker.addTo(viewerStopsGroup);
+      });
+    } else {
+      // Mostrar todos os pontos de onibus do feed
+      for (const stop of allStops) {
+        const isSel = String(stop.stop_id) === String(selectedStopId);
+        boundsPts.push([stop.stop_lat, stop.stop_lon]);
+
+        const icon = makeBusStopIcon({
+          selected: isSel,
+          seqLabel: isSel ? stop.stop_id : '',
+          color: '#001a67'
+        });
+
+        const marker = L.marker([stop.stop_lat, stop.stop_lon], {
+          icon,
+          zIndexOffset: isSel ? 700 : 100
+        });
+
+        marker.bindTooltip(
+          `<strong>${stop.stop_name}</strong><br><small>ID: ${stop.stop_id} • Clique para ver horários</small>`,
+          { direction: 'top', offset: [0, -10] }
+        );
+
+        marker.on('click', () => {
+          if (viewerCallbacks.onSelectStop) viewerCallbacks.onSelectStop(stop.stop_id);
+        });
+
+        marker.addTo(viewerStopsGroup);
+      }
+    }
+
+    if (fitBounds && boundsPts.length >= 2) {
+      viewerMap.fitBounds(boundsPts, { padding: [34, 34], maxZoom: 16 });
+    } else if (fitBounds && boundsPts.length === 1) {
+      viewerMap.setView(boundsPts[0], 16);
+    }
+  }
+
+  function focusViewerPoint(lat, lon) {
+    if (!viewerMap) return;
+    viewerMap.setView([lat, lon], 16, { animate: true });
+  }
+
+  function invalidateViewerMap() {
+    if (viewerMap) setTimeout(() => viewerMap.invalidateSize(), 60);
+  }
+
   return {
     initVariationMap,
     renderVariation,
@@ -370,6 +525,10 @@ const MapEditor = (() => {
     setStopsAddMode,
     renderStopsDirectory,
     focusStopPoint,
-    invalidateStopsMap
+    invalidateStopsMap,
+    initViewerMap,
+    renderViewerMap,
+    focusViewerPoint,
+    invalidateViewerMap
   };
 })();

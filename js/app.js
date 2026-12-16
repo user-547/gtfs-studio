@@ -1,17 +1,13 @@
 /**
- * app.js — Controlador Principal do GTFS Studio
- * Toda edição feita diretamente no painel:
- * - Meus Feeds, Criar GTFS, Importação/Engenharia Reversa (.zip)
- * - Linhas & Variações (atualização em cascata automática por padrão)
- * - Mapa GIS limpo: Selecionar Paradas + botão único dinâmico (Editar Shape / Desenhar Shape) + Excluir Shape
- * - Tabela de Horários Editável sempre ordenada em ordem crescente de partida
- * - Pontos de Ônibus e Configurações do Feed
+ * app.js
+ * Controlador principal do GTFS Studio | Prefeitura de Itajai
  */
 
 const App = (() => {
   const state = {
     feeds: [],
     activeFeed: null,
+    undoStack: [],
     currentView: 'my-feeds',
     selectedRouteId: null,
     selectedVariationId: null,
@@ -22,8 +18,19 @@ const App = (() => {
     selectedStopId: null,
     stopsAddMode: false,
     stopsDragMode: false,
-    saveTimer: null
+    saveTimer: null,
+    dragStopFromIdx: null,
+    // Estado do Visualizador GTFS
+    viewerFeed: null,
+    viewerIsExternal: false,
+    viewerScheduleIndex: null,
+    viewerSelectedStopId: null,
+    viewerSelectedTripUid: null,
+    viewerFilterService: 'ALL',
+    viewerFilterRoute: 'ALL'
   };
+
+  const MAX_UNDO_STEPS = 50;
 
   // ==================== HELPERS DE UI ====================
 
@@ -66,7 +73,7 @@ const App = (() => {
   }
 
   function formatDateBR(iso) {
-    if (!iso) return '—';
+    if (!iso) return '-';
     try {
       return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
     } catch {
@@ -74,10 +81,103 @@ const App = (() => {
     }
   }
 
+  function gtfsDateToInput(yyyymmdd) {
+    const s = String(yyyymmdd || '').trim();
+    if (/^\d{8}$/.test(s)) {
+      return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+    }
+    return '';
+  }
+
+  function inputDateToGtfs(isoDate) {
+    return String(isoDate || '').replace(/-/g, '').trim();
+  }
+
+  function formatGtfsDateBR(yyyymmdd) {
+    const s = String(yyyymmdd || '').trim();
+    if (/^\d{8}$/.test(s)) {
+      return `${s.slice(6, 8)}/${s.slice(4, 6)}/${s.slice(0, 4)}`;
+    }
+    return s;
+  }
+
+  // ==================== UNDO (DESFAZER ACOES) ====================
+
+  function updateUndoButtons() {
+    const count = state.undoStack.length;
+    const label = count > 0 ? `Desfazer (${count})` : 'Desfazer';
+    const btnRouteUndo = $('btn-undo-action');
+    const btnStopsUndo = $('btn-undo-stops');
+    if (btnRouteUndo) {
+      btnRouteUndo.disabled = count === 0;
+      btnRouteUndo.innerHTML = `<i data-lucide="undo-2"></i> ${label}`;
+    }
+    if (btnStopsUndo) {
+      btnStopsUndo.disabled = count === 0;
+      btnStopsUndo.innerHTML = `<i data-lucide="undo-2"></i> ${count > 0 ? `Desfazer alteração (${count})` : 'Desfazer alteração'}`;
+    }
+  }
+
+  function pushUndoSnapshot(actionLabel = '') {
+    if (!state.activeFeed) return;
+    const snapshot = {
+      label: actionLabel,
+      feedJson: JSON.stringify(state.activeFeed),
+      selectedRouteId: state.selectedRouteId,
+      selectedVariationId: state.selectedVariationId,
+      selectedStopId: state.selectedStopId
+    };
+    state.undoStack.push(snapshot);
+    if (state.undoStack.length > MAX_UNDO_STEPS) {
+      state.undoStack.shift();
+    }
+    updateUndoButtons();
+  }
+
+  function performUndo() {
+    if (!state.activeFeed || state.undoStack.length === 0) return;
+    const prev = state.undoStack.pop();
+    state.activeFeed = JSON.parse(prev.feedJson);
+    state.selectedRouteId = prev.selectedRouteId;
+    state.selectedVariationId = prev.selectedVariationId;
+    state.selectedStopId = prev.selectedStopId;
+    state.gisMode = 'stops';
+
+    scheduleSave(true);
+    updateUndoButtons();
+
+    if (state.currentView === 'feed-routes') {
+      renderRoutesList();
+      renderRouteDetail(false);
+    } else if (state.currentView === 'feed-stops') {
+      renderStopsDirectoryList();
+      MapEditor.renderStopsDirectory({
+        stops: state.activeFeed.stops,
+        selectedStopId: state.selectedStopId,
+        draggable: state.stopsDragMode,
+        fitBounds: false
+      });
+      if (state.selectedStopId && state.activeFeed.stops.some((s) => String(s.stop_id) === String(state.selectedStopId))) {
+        selectStopInDirectory(state.selectedStopId);
+      } else {
+        $('stop-inspector-card').classList.add('hidden');
+      }
+    } else if (state.currentView === 'feed-config') {
+      renderConfigsView();
+    } else if (state.currentView === 'feed-overview') {
+      renderOverview();
+    }
+
+    refreshIcons();
+    showToast(prev.label ? `Desfeito: ${prev.label}` : 'Última alteração desfeita.', 'info');
+  }
+
+  // ==================== SALVAMENTO LOCAL ====================
+
   function scheduleSave(immediate = false) {
     if (!state.activeFeed) return;
     const ind = $('save-status-indicator');
-    if (ind) ind.innerHTML = `<span class="dot-saved" style="background:#f59e0b"></span> Salvando...`;
+    if (ind) ind.innerHTML = `<span class="dot-saved" style="background:#ee8c00"></span> Salvando...`;
     clearTimeout(state.saveTimer);
     const doSave = async () => {
       try {
@@ -86,7 +186,7 @@ const App = (() => {
         if (idx >= 0) state.feeds[idx] = state.activeFeed;
         else state.feeds.unshift(state.activeFeed);
         updateSidebarCounters();
-        if (ind) ind.innerHTML = `<span class="dot-saved"></span> Salvo no navegador`;
+        if (ind) ind.innerHTML = `<span class="dot-saved"></span> Salvo localmente`;
       } catch (err) {
         console.error(err);
         showToast('Erro ao salvar no navegador: ' + err.message, 'error');
@@ -96,7 +196,7 @@ const App = (() => {
     else state.saveTimer = setTimeout(doSave, 350);
   }
 
-  // ==================== NAVEGAÇÃO ====================
+  // ==================== NAVEGACAO ====================
 
   function switchView(viewId) {
     state.currentView = viewId;
@@ -110,10 +210,12 @@ const App = (() => {
 
     if (viewId === 'my-feeds') renderMyFeeds();
     if (viewId === 'create-gtfs') renderCreateGtfsOptions();
+    if (viewId === 'gtfs-viewer') initViewerView();
     if (viewId === 'feed-overview') renderOverview();
     if (viewId === 'feed-routes') {
       renderRoutesList();
       if (state.selectedRouteId) renderRouteDetail(false);
+      updateUndoButtons();
       MapEditor.invalidateVariationMap();
     }
     if (viewId === 'feed-stops') {
@@ -146,6 +248,7 @@ const App = (() => {
       return;
     }
     state.activeFeed = feed;
+    state.undoStack = [];
     state.selectedRouteId = feed.routes[0]?.route_id || null;
     state.selectedVariationId = null;
     state.selectedStopId = null;
@@ -155,6 +258,7 @@ const App = (() => {
       state.selectedVariationId = vars[0]?.id || null;
     }
     updateSidebarCounters();
+    updateUndoButtons();
     switchView(targetView);
   }
 
@@ -164,10 +268,37 @@ const App = (() => {
     const grid = $('feeds-grid');
     if (!state.feeds.length) {
       grid.innerHTML = `
-        <div class="card" style="grid-column: 1 / -1; text-align:center; padding: 48px;">
-          <h3>Nenhum feed salvo ainda</h3>
-          <p class="muted" style="margin: 8px 0 16px;">Crie um novo feed, restaure o Feed Base ou importe um arquivo GTFS (.zip).</p>
+        <div id="feeds-empty-dropzone" class="empty-feeds-box">
+          <div class="empty-feeds-icon"><i data-lucide="file-archive"></i></div>
+          <h3>Nenhum feed GTFS cadastrado</h3>
+          <p class="muted" style="max-width:440px;">
+            Adicione um arquivo GTFS (.zip) existente para editar linhas, horários, paradas e feriados, ou crie um novo feed em branco.
+          </p>
+          <div class="header-actions" style="margin-top:6px;">
+            <button type="button" class="btn btn-primary" id="btn-empty-import-zip">
+              <i data-lucide="upload"></i> Adicionar Feed (.zip)
+            </button>
+            <button type="button" class="btn btn-secondary" data-goto="create-gtfs">
+              <i data-lucide="plus"></i> Criar do Zero
+            </button>
+          </div>
         </div>`;
+
+      const emptyBtn = $('btn-empty-import-zip');
+      if (emptyBtn) emptyBtn.addEventListener('click', () => $('input-gtfs-zip').click());
+
+      const dz = $('feeds-empty-dropzone');
+      if (dz) {
+        dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+        dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+        dz.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dz.classList.remove('dragover');
+          const file = e.dataTransfer.files?.[0];
+          if (file) handleGtfsZipFile(file);
+        });
+      }
+      refreshIcons();
       return;
     }
 
@@ -179,14 +310,14 @@ const App = (() => {
           <div class="feed-card-top">
             <div>
               <div class="feed-card-title">${escapeHtml(f.name)}</div>
-              <div class="muted" style="font-size:11.5px; margin-top:2px;">
-                Versão: <code>${escapeHtml(f.feed_info?.feed_version || '—')}</code>
+              <div class="muted" style="font-size:12px; margin-top:2px;">
+                Versão: <code>${escapeHtml(f.feed_info?.feed_version || '-')}</code>
                 ${f.feed_info?.feed_publisher_name ? ' • ' + escapeHtml(f.feed_info.feed_publisher_name) : ''}
               </div>
             </div>
-            ${isActive ? '<span class="feed-tag">Aberto</span>' : (f.isDefault ? '<span class="feed-tag">Base</span>' : '')}
+            ${isActive ? '<span class="feed-tag">Aberto</span>' : ''}
           </div>
-          <div class="feed-card-desc">${escapeHtml(f.description || 'Sem descrição.')}</div>
+          <div class="feed-card-desc">${escapeHtml(f.description || '')}</div>
           <div class="feed-card-stats">
             <div><div class="feed-stat-val">${f.routes?.length || 0}</div><div class="feed-stat-lbl">Linhas</div></div>
             <div><div class="feed-stat-val">${f.variations?.length || 0}</div><div class="feed-stat-lbl">Variações</div></div>
@@ -194,7 +325,7 @@ const App = (() => {
             <div><div class="feed-stat-val">${tripsCount}</div><div class="feed-stat-lbl">Viagens</div></div>
           </div>
           <div class="feed-card-meta">
-            <span>Vigência: ${escapeHtml(f.feed_info?.feed_start_date || '—')} a ${escapeHtml(f.feed_info?.feed_end_date || '—')}</span>
+            <span>Vigência: ${escapeHtml(f.feed_info?.feed_start_date || '-')} a ${escapeHtml(f.feed_info?.feed_end_date || '-')}</span>
             <span>Atualizado: ${formatDateBR(f.updatedAt)}</span>
           </div>
           <div class="feed-card-actions">
@@ -209,9 +340,6 @@ const App = (() => {
             </button>
             <button class="btn btn-sm btn-ghost" data-feed-action="rename" data-id="${escapeHtml(f.id)}" title="Renomear feed">
               <i data-lucide="pencil"></i>
-            </button>
-            <button class="btn btn-sm btn-ghost" data-feed-action="backup-json" data-id="${escapeHtml(f.id)}" title="Exportar backup .json">
-              <i data-lucide="file-json"></i>
             </button>
             <button class="btn btn-sm btn-danger-ghost" data-feed-action="delete" data-id="${escapeHtml(f.id)}" title="Excluir feed">
               <i data-lucide="trash-2"></i>
@@ -231,24 +359,18 @@ const App = (() => {
       await openFeed(feedId, 'feed-routes');
     } else if (action === 'export-zip') {
       await exportFeedAsZip(feed);
-    } else if (action === 'backup-json') {
-      const blob = new Blob([JSON.stringify(feed, null, 2)], { type: 'application/json' });
-      const slug = feed.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-      downloadBlob(blob, `${slug}_backup.json`);
-      showToast('Backup .json baixado!', 'success');
     } else if (action === 'clone') {
-      const newName = prompt('Nome para a cópia deste feed:', `${feed.name} (Cópia)`);
+      const newName = prompt('Nome para a cópia deste feed:', `${feed.name}_copia`);
       if (!newName || !newName.trim()) return;
       const copy = JSON.parse(JSON.stringify(feed));
       copy.id = GtfsEngine.generateId('feed');
       copy.name = newName.trim();
-      copy.isDefault = false;
       copy.createdAt = new Date().toISOString();
       await FeedStorage.saveFeed(copy);
       state.feeds = await FeedStorage.getAllFeeds();
       updateSidebarCounters();
       renderMyFeeds();
-      showToast(`Feed "${copy.name}" duplicado com sucesso!`, 'success');
+      showToast(`Feed "${copy.name}" duplicado.`, 'success');
     } else if (action === 'rename') {
       const newName = prompt('Novo nome do feed:', feed.name);
       if (!newName || !newName.trim()) return;
@@ -258,12 +380,13 @@ const App = (() => {
       state.feeds = await FeedStorage.getAllFeeds();
       updateSidebarCounters();
       renderMyFeeds();
-      showToast('Feed renomeado!', 'success');
+      showToast('Feed renomeado.', 'success');
     } else if (action === 'delete') {
-      if (!confirm(`Tem certeza que deseja excluir o feed "${feed.name}"? Esta ação não pode ser desfeita.`)) return;
+      if (!confirm(`Excluir o feed "${feed.name}"? Esta ação não pode ser desfeita.`)) return;
       await FeedStorage.deleteFeed(feed.id);
       if (state.activeFeed?.id === feed.id) {
         state.activeFeed = null;
+        state.undoStack = [];
         state.selectedRouteId = null;
         state.selectedVariationId = null;
       }
@@ -274,12 +397,35 @@ const App = (() => {
     }
   }
 
+  async function handleGtfsZipFile(file) {
+    if (!file) return;
+    const banner = $('zip-import-banner');
+    const txt = $('import-progress-text');
+    banner.classList.remove('hidden');
+    txt.textContent = `Carregando ${file.name}...`;
+    try {
+      const feed = await GtfsEngine.importGtfsZip(file, (step) => {
+        txt.textContent = step;
+      });
+      await FeedStorage.saveFeed(feed);
+      state.feeds = await FeedStorage.getAllFeeds();
+      banner.classList.add('hidden');
+      updateSidebarCounters();
+      showToast(`Feed "${feed.name}" adicionado com sucesso (${feed.routes.length} linhas).`, 'success');
+      await openFeed(feed.id, 'feed-routes');
+    } catch (err) {
+      banner.classList.add('hidden');
+      console.error(err);
+      showToast('Erro ao ler arquivo GTFS: ' + err.message, 'error');
+    }
+  }
+
   // ==================== VIEW 2: CRIAR GTFS ====================
 
   function renderCreateGtfsOptions() {
     const sel = $('clone-source-select');
     if (!state.feeds.length) {
-      sel.innerHTML = `<option value="">Nenhum feed salvo disponível</option>`;
+      sel.innerHTML = `<option value="">Nenhum feed cadastrado em Meus Feeds</option>`;
     } else {
       sel.innerHTML = state.feeds
         .map((f) => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)} (${f.routes.length} linhas)</option>`)
@@ -305,15 +451,14 @@ const App = (() => {
     const cloned = JSON.parse(JSON.stringify(src));
     cloned.id = GtfsEngine.generateId('feed');
     cloned.name = newName;
-    cloned.description = newDesc || `Criado a partir de "${src.name}".`;
-    cloned.isDefault = false;
+    cloned.description = newDesc || src.description || '';
     cloned.createdAt = new Date().toISOString();
     if (newVersion && cloned.feed_info) cloned.feed_info.feed_version = newVersion;
 
     await FeedStorage.saveFeed(cloned);
     state.feeds = await FeedStorage.getAllFeeds();
     $('form-create-from-existing').reset();
-    showToast(`Novo feed "${cloned.name}" criado a partir da base!`, 'success');
+    showToast(`Novo feed "${cloned.name}" criado.`, 'success');
     await openFeed(cloned.id, 'feed-routes');
   }
 
@@ -328,14 +473,13 @@ const App = (() => {
     const blankFeed = {
       id: GtfsEngine.generateId('feed'),
       name,
-      description: 'Feed GTFS criado do zero no GTFS Studio.',
+      description: 'Feed GTFS criado no painel.',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      isDefault: false,
       agency: [{
         agency_id: 'AGENCY_MAIN',
         agency_name: agencyName,
-        agency_url: 'https://exemplo.gov.br/',
+        agency_url: 'https://itajai.sc.gov.br/',
         agency_timezone: 'America/Sao_Paulo',
         agency_lang: 'pt'
       }],
@@ -344,9 +488,10 @@ const App = (() => {
         { service_id: 'sabado', monday: 0, tuesday: 0, wednesday: 0, thursday: 0, friday: 0, saturday: 1, sunday: 0, start_date: today, end_date: nextYear },
         { service_id: 'domingo', monday: 0, tuesday: 0, wednesday: 0, thursday: 0, friday: 0, saturday: 0, sunday: 1, start_date: today, end_date: nextYear }
       ],
+      calendar_dates: [],
       feed_info: {
         feed_publisher_name: publisher,
-        feed_publisher_url: 'https://exemplo.gov.br/',
+        feed_publisher_url: 'https://itajai.sc.gov.br/',
         feed_lang: 'pt',
         feed_start_date: today,
         feed_end_date: nextYear,
@@ -362,35 +507,250 @@ const App = (() => {
     await FeedStorage.saveFeed(blankFeed);
     state.feeds = await FeedStorage.getAllFeeds();
     $('form-create-blank').reset();
-    showToast(`Feed em branco "${blankFeed.name}" criado!`, 'success');
+    showToast(`Feed "${blankFeed.name}" criado.`, 'success');
     await openFeed(blankFeed.id, 'feed-config');
   }
 
-  // ==================== VIEW 3: IMPORTAR / ENGENHARIA REVERSA (.ZIP) ====================
+  // ==================== VIEW 3: VISUALIZAR GTFS ====================
 
-  async function handleGtfsZipFile(file) {
-    if (!file) return;
-    const prog = $('import-progress');
-    const txt = $('import-progress-text');
-    prog.classList.remove('hidden');
-    txt.textContent = `Analisando ${file.name}...`;
-    try {
-      const feed = await GtfsEngine.importGtfsZip(file, (step) => {
-        txt.textContent = step;
-      });
-      await FeedStorage.saveFeed(feed);
-      state.feeds = await FeedStorage.getAllFeeds();
-      prog.classList.add('hidden');
-      showToast(`GTFS importado com sucesso! (${feed.routes.length} linhas, ${feed.variations.length} variações)`, 'success');
-      await openFeed(feed.id, 'feed-overview');
-    } catch (err) {
-      prog.classList.add('hidden');
-      console.error(err);
-      showToast('Erro na importação do GTFS: ' + err.message, 'error');
+  async function initViewerView() {
+    MapEditor.initViewerMap('viewer-map', {
+      onSelectStop: handleViewerSelectStop
+    });
+    MapEditor.invalidateViewerMap();
+
+    const sel = $('viewer-feed-select');
+    if (!state.feeds.length) {
+      sel.innerHTML = `<option value="">Nenhum feed salvo (abra um .zip)</option>`;
+    } else {
+      sel.innerHTML = state.feeds
+        .map((f) => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)}</option>`)
+        .join('');
+    }
+
+    if (state.viewerFeed && !state.viewerIsExternal) {
+      const stillExists = state.feeds.find((f) => f.id === state.viewerFeed.id);
+      if (stillExists) {
+        sel.value = stillExists.id;
+        return;
+      }
+    }
+
+    if (!state.viewerFeed) {
+      const initialId = state.activeFeed?.id || state.feeds[0]?.id;
+      if (initialId) {
+        sel.value = initialId;
+        const f = await FeedStorage.getFeed(initialId);
+        if (f) loadFeedIntoViewer(f, false);
+      } else {
+        renderViewerHome();
+      }
     }
   }
 
-  // ==================== VIEW 4: VISÃO GERAL & EXPORTAR ====================
+  function loadFeedIntoViewer(feed, isExternalZip = false) {
+    state.viewerFeed = feed;
+    state.viewerIsExternal = isExternalZip;
+    state.viewerScheduleIndex = GtfsEngine.buildStopScheduleIndex(feed);
+    state.viewerSelectedStopId = null;
+    state.viewerSelectedTripUid = null;
+    state.viewerFilterService = 'ALL';
+    state.viewerFilterRoute = 'ALL';
+
+    $('btn-viewer-save-to-feeds').classList.toggle('hidden', !isExternalZip);
+
+    const totalTrips = (feed.variations || []).reduce((acc, v) => acc + (v.timetable?.length || 0), 0);
+    $('viewer-summary-pill').textContent = `${feed.routes.length} linhas • ${feed.stops.length} pontos • ${totalTrips} viagens`;
+
+    if (isExternalZip) {
+      const sel = $('viewer-feed-select');
+      const opt = document.createElement('option');
+      opt.value = '__external__';
+      opt.textContent = `${feed.name} (.zip)`;
+      const existingExt = sel.querySelector('option[value="__external__"]');
+      if (existingExt) existingExt.remove();
+      sel.prepend(opt);
+      sel.value = '__external__';
+    }
+
+    renderViewerHome();
+    MapEditor.renderViewerMap({
+      allStops: feed.stops,
+      selectedStopId: null,
+      selectedTrip: null,
+      fitBounds: true
+    });
+  }
+
+  function renderViewerHome() {
+    $('viewer-panel-home').classList.remove('hidden');
+    $('viewer-panel-stop').classList.add('hidden');
+    $('viewer-panel-trip').classList.add('hidden');
+    $('viewer-map-hint').textContent = 'Clique em um ponto de ônibus no mapa para consultar os horários previstos.';
+
+    const listEl = $('viewer-stops-list');
+    if (!state.viewerFeed) {
+      listEl.innerHTML = `<div class="muted" style="padding:20px; text-align:center;">Selecione um feed acima ou abra um arquivo GTFS (.zip).</div>`;
+      return;
+    }
+
+    const q = ($('viewer-stop-search').value || '').trim().toLowerCase();
+    const filtered = state.viewerFeed.stops.filter((s) =>
+      !q || s.stop_id.toLowerCase().includes(q) || s.stop_name.toLowerCase().includes(q)
+    );
+
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="muted" style="padding:18px; text-align:center;">Nenhum ponto encontrado.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map((s) => {
+      const countTrips = state.viewerScheduleIndex?.get(String(s.stop_id))?.length || 0;
+      return `
+        <div class="stop-dir-item" data-viewer-stop="${escapeHtml(s.stop_id)}">
+          <span class="stop-id-tag">${escapeHtml(s.stop_id)}</span>
+          <div class="route-item-text">
+            <div class="route-item-name" title="${escapeHtml(s.stop_name)}">${escapeHtml(s.stop_name)}</div>
+            <div class="route-item-meta">${countTrips} passagem(ns) prevista(s)</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function handleViewerSelectStop(stopId) {
+    if (!state.viewerFeed) return;
+    const stop = state.viewerFeed.stops.find((s) => String(s.stop_id) === String(stopId));
+    if (!stop) return;
+
+    state.viewerSelectedStopId = String(stop.stop_id);
+    state.viewerSelectedTripUid = null;
+    state.viewerFilterService = 'ALL';
+    state.viewerFilterRoute = 'ALL';
+
+    $('viewer-panel-home').classList.add('hidden');
+    $('viewer-panel-trip').classList.add('hidden');
+    $('viewer-panel-stop').classList.remove('hidden');
+
+    $('viewer-sel-stop-id').textContent = stop.stop_id;
+    $('viewer-sel-stop-name').textContent = stop.stop_name;
+    $('viewer-sel-stop-coords').textContent = `${stop.stop_lat.toFixed(5)}, ${stop.stop_lon.toFixed(5)}`;
+    $('viewer-map-hint').textContent = 'Selecione uma viagem na lista à direita para visualizar o traçado (shape) e todas as paradas.';
+
+    // Preencher filtros de calendario e linhas que passam neste ponto
+    const entries = state.viewerScheduleIndex?.get(state.viewerSelectedStopId) || [];
+    const services = Array.from(new Set(entries.map((e) => e.trip.service_id)));
+    $('viewer-service-filter').innerHTML = [
+      `<option value="ALL">Todos os dias (${entries.length})</option>`,
+      ...services.map((svc) => `<option value="${escapeHtml(svc)}">${escapeHtml(svc)}</option>`)
+    ].join('');
+
+    const routeMap = new Map();
+    entries.forEach((e) => routeMap.set(e.trip.route_id, e.trip.route_short_name));
+    $('viewer-route-filter').innerHTML = [
+      `<option value="ALL">Todas as linhas (${routeMap.size})</option>`,
+      ...Array.from(routeMap.entries()).map(([rid, sname]) =>
+        `<option value="${escapeHtml(rid)}">Linha ${escapeHtml(sname)}</option>`
+      )
+    ].join('');
+
+    renderViewerStopTrips();
+    MapEditor.renderViewerMap({
+      allStops: state.viewerFeed.stops,
+      selectedStopId: state.viewerSelectedStopId,
+      selectedTrip: null,
+      fitBounds: false
+    });
+    MapEditor.focusViewerPoint(stop.stop_lat, stop.stop_lon);
+    refreshIcons();
+  }
+
+  function renderViewerStopTrips() {
+    const entries = state.viewerScheduleIndex?.get(state.viewerSelectedStopId) || [];
+    const filtered = entries.filter((e) => {
+      if (state.viewerFilterService !== 'ALL' && e.trip.service_id !== state.viewerFilterService) return false;
+      if (state.viewerFilterRoute !== 'ALL' && e.trip.route_id !== state.viewerFilterRoute) return false;
+      return true;
+    });
+
+    const listEl = $('viewer-stop-trips-list');
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="muted" style="padding:20px; text-align:center;">Nenhuma viagem prevista para este filtro.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map((e) => {
+      const t = e.trip;
+      const bg = `#${String(t.route_color || '001a67').replace('#', '')}`;
+      const fg = `#${String(t.route_text_color || 'FFFFFF').replace('#', '')}`;
+      return `
+        <div class="viewer-trip-row" data-viewer-trip="${escapeHtml(t.uid)}">
+          <div class="viewer-time-pill">${escapeHtml(e.atStopHHMM)}</div>
+          <span class="route-badge" style="background:${bg};color:${fg};">${escapeHtml(t.route_short_name)}</span>
+          <div class="route-item-text">
+            <div class="route-item-name" title="${escapeHtml(t.headsign)}">${escapeHtml(t.headsign)}</div>
+            <div class="route-item-meta">${escapeHtml(t.variation_name)} • ${escapeHtml(t.service_id)} • Parada #${e.stopSequence}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function handleViewerSelectTrip(tripUid) {
+    const entries = state.viewerScheduleIndex?.get(state.viewerSelectedStopId) || [];
+    const found = entries.find((e) => e.trip.uid === tripUid);
+    if (!found) return;
+
+    const trip = found.trip;
+    state.viewerSelectedTripUid = tripUid;
+
+    $('viewer-panel-home').classList.add('hidden');
+    $('viewer-panel-stop').classList.add('hidden');
+    $('viewer-panel-trip').classList.remove('hidden');
+
+    const bg = `#${String(trip.route_color || '001a67').replace('#', '')}`;
+    const fg = `#${String(trip.route_text_color || 'FFFFFF').replace('#', '')}`;
+
+    $('viewer-trip-header').innerHTML = `
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span class="route-badge lg" style="background:${bg};color:${fg};">${escapeHtml(trip.route_short_name)}</span>
+        <div>
+          <div style="font-weight:700; font-size:15px; color:var(--pmi-navy-dark);">${escapeHtml(trip.headsign)}</div>
+          <div class="muted" style="font-size:12px;">
+            ${escapeHtml(trip.variation_name)} • ${escapeHtml(trip.service_id)} • Saída ${escapeHtml(trip.departure)} / Chegada ${escapeHtml(trip.arrival)}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const stopsMap = new Map(state.viewerFeed.stops.map((s) => [String(s.stop_id), s]));
+    $('viewer-trip-stops-list').innerHTML = trip.stopTimeline.map((st) => {
+      const sObj = stopsMap.get(String(st.stop_id));
+      const isOrigin = String(st.stop_id) === String(state.viewerSelectedStopId);
+      return `
+        <div class="viewer-seq-row ${isOrigin ? 'is-origin-stop' : ''}" data-viewer-focus-stop="${escapeHtml(st.stop_id)}">
+          <span class="seq-num">${st.stop_sequence}</span>
+          <div class="route-item-text">
+            <div class="route-item-name">${escapeHtml(sObj?.stop_name || `Ponto #${st.stop_id}`)}</div>
+            <div class="route-item-meta">ID: ${escapeHtml(st.stop_id)}${isOrigin ? ' • Ponto consultado' : ''}</div>
+          </div>
+          <div style="font-weight:700; color:var(--pmi-navy-dark);">${escapeHtml(st.time_hhmm)}</div>
+        </div>
+      `;
+    }).join('');
+
+    $('viewer-map-hint').textContent = `Exibindo trajeto e ${trip.stopTimeline.length} paradas da linha ${trip.route_short_name} (${trip.variation_name}).`;
+
+    MapEditor.renderViewerMap({
+      allStops: state.viewerFeed.stops,
+      selectedStopId: state.viewerSelectedStopId,
+      selectedTrip: trip,
+      fitBounds: true
+    });
+    refreshIcons();
+  }
+
+  // ==================== VIEW 4: VISAO GERAL E EXPORTAR ====================
 
   function renderOverview() {
     const f = state.activeFeed;
@@ -420,14 +780,15 @@ const App = (() => {
 
     const fi = f.feed_info || {};
     const ag = f.agency?.[0] || {};
+    const feriadosCount = (f.calendar_dates || []).length;
     $('overview-meta').innerHTML = `
-      <div class="meta-row"><span>Publicador</span><span>${escapeHtml(fi.feed_publisher_name || '—')}</span></div>
-      <div class="meta-row"><span>Operadora Principal</span><span>${escapeHtml(ag.agency_name || '—')}</span></div>
-      <div class="meta-row"><span>Versão do Feed</span><span>${escapeHtml(fi.feed_version || '—')}</span></div>
-      <div class="meta-row"><span>Início da Vigência</span><span>${escapeHtml(fi.feed_start_date || '—')}</span></div>
-      <div class="meta-row"><span>Fim da Vigência</span><span>${escapeHtml(fi.feed_end_date || '—')}</span></div>
-      <div class="meta-row"><span>Contato</span><span>${escapeHtml(fi.feed_contact_email || '—')}</span></div>
-      <div class="meta-row"><span>Calendários Ativos</span><span>${f.calendar.map((c) => c.service_id).join(', ') || '—'}</span></div>
+      <div class="meta-row"><span>Publicador</span><span>${escapeHtml(fi.feed_publisher_name || '-')}</span></div>
+      <div class="meta-row"><span>Operadora Principal</span><span>${escapeHtml(ag.agency_name || '-')}</span></div>
+      <div class="meta-row"><span>Versão do Feed</span><span>${escapeHtml(fi.feed_version || '-')}</span></div>
+      <div class="meta-row"><span>Início da Vigência</span><span>${escapeHtml(fi.feed_start_date || '-')}</span></div>
+      <div class="meta-row"><span>Fim da Vigência</span><span>${escapeHtml(fi.feed_end_date || '-')}</span></div>
+      <div class="meta-row"><span>Calendários Regulares</span><span>${f.calendar.map((c) => c.service_id).join(', ') || '-'}</span></div>
+      <div class="meta-row"><span>Exceções / Feriados</span><span>${feriadosCount} registro(s)</span></div>
     `;
     refreshIcons();
   }
@@ -440,15 +801,15 @@ const App = (() => {
       const now = new Date();
       const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
       const slug = feed.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-      downloadBlob(blob, `gtfs_${slug || 'feed'}_${stamp}.zip`);
-      showToast('GTFS (.zip) gerado e baixado com sucesso!', 'success');
+      downloadBlob(blob, `${slug || 'gtfs'}_${stamp}.zip`);
+      showToast('GTFS (.zip) gerado e baixado.', 'success');
     } catch (err) {
       console.error(err);
       showToast('Erro ao gerar GTFS: ' + err.message, 'error');
     }
   }
 
-  // ==================== VIEW 5: LINHAS & VARIAÇÕES ====================
+  // ==================== VIEW 5: LINHAS E VARIACOES ====================
 
   function getSelectedRoute() {
     return state.activeFeed?.routes.find((r) => r.route_id === state.selectedRouteId) || null;
@@ -484,7 +845,7 @@ const App = (() => {
       const vars = f.variations.filter((v) => v.route_id === r.route_id);
       const trips = vars.reduce((a, v) => a + (v.timetable?.length || 0), 0);
       const active = r.route_id === state.selectedRouteId ? 'active' : '';
-      const bg = `#${(r.route_color || '0074ff').replace('#', '')}`;
+      const bg = `#${(r.route_color || '001a67').replace('#', '')}`;
       const fg = `#${(r.route_text_color || 'FFFFFF').replace('#', '')}`;
       return `
         <div class="route-list-item ${active}" data-route-id="${escapeHtml(r.route_id)}">
@@ -519,7 +880,7 @@ const App = (() => {
     $('route-empty-state').classList.add('hidden');
     $('route-detail-content').classList.remove('hidden');
 
-    const bg = `#${(route.route_color || '0074ff').replace('#', '')}`;
+    const bg = `#${(route.route_color || '001a67').replace('#', '')}`;
     const fg = `#${(route.route_text_color || 'FFFFFF').replace('#', '')}`;
     const badge = $('detail-route-badge');
     badge.textContent = route.route_short_name;
@@ -566,21 +927,18 @@ const App = (() => {
 
     const hasShape = variationHasShape(v);
 
-    // Garante coerência do modo GIS: nunca permite desenhar se já existe shape, nem editar se não existe
     if (hasShape && state.gisMode === 'draw-shape') state.gisMode = 'edit-shape';
     if (!hasShape && state.gisMode === 'edit-shape') state.gisMode = 'draw-shape';
 
     $('var-tt-count').textContent = v.timetable.length;
     $('var-headsign-input').value = v.headsign || '';
 
-    // Sub-abas GIS vs Timetable
     document.querySelectorAll('.subtab-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.vartab === state.activeVarTab);
     });
     $('vartab-gis').classList.toggle('active', state.activeVarTab === 'gis');
     $('vartab-timetable').classList.toggle('active', state.activeVarTab === 'timetable');
 
-    // Botão dinâmico único de Shape: "Editar Shape" (se existe) ou "Desenhar Shape" (se foi excluído/vazio)
     $('tool-mode-stops').classList.toggle('active', state.gisMode === 'stops');
     const shapeBtn = $('tool-mode-shape');
     if (hasShape) {
@@ -614,7 +972,7 @@ const App = (() => {
       MapEditor.invalidateVariationMap();
       MapEditor.renderVariation({
         variation: v,
-        routeColor: route.route_color || '2563eb',
+        routeColor: route.route_color || '001a67',
         allStops: state.activeFeed.stops,
         showAllStops: state.showAllStops,
         mode: state.gisMode,
@@ -624,6 +982,7 @@ const App = (() => {
     } else {
       renderTimetable();
     }
+    updateUndoButtons();
     refreshIcons();
   }
 
@@ -635,7 +994,7 @@ const App = (() => {
 
     const listEl = $('var-stops-list');
     if (!v.stop_ids.length) {
-      listEl.innerHTML = `<div class="muted" style="padding:18px; text-align:center; font-size:12.5px;">Nenhuma parada selecionada.<br><br>Clique nos ícones de ponto de ônibus no mapa na ordem em que o ônibus passa.</div>`;
+      listEl.innerHTML = `<div class="muted" style="padding:18px; text-align:center; font-size:13px;">Nenhuma parada selecionada.<br><br>Clique nos ícones de ponto de ônibus no mapa na ordem em que o ônibus passa.</div>`;
       return;
     }
 
@@ -643,17 +1002,14 @@ const App = (() => {
       const stop = stopsMap.get(String(sid));
       const name = stop ? stop.stop_name : `Ponto #${sid} (não encontrado)`;
       return `
-        <div class="seq-item">
+        <div class="seq-item" draggable="true" data-seq-idx="${idx}">
+          <span class="seq-grip" title="Arraste para reordenar">⋮⋮</span>
           <span class="seq-num">${idx + 1}</span>
           <div class="seq-info" data-seq-focus="${idx}">
             <div class="seq-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
             <div class="seq-id">ID: ${escapeHtml(sid)}</div>
           </div>
-          <div class="seq-btns">
-            <button class="seq-btn" data-seq-move="up" data-idx="${idx}" title="Subir" ${idx === 0 ? 'disabled' : ''}>▲</button>
-            <button class="seq-btn" data-seq-move="down" data-idx="${idx}" title="Descer" ${idx === v.stop_ids.length - 1 ? 'disabled' : ''}>▼</button>
-            <button class="seq-btn del" data-seq-del="${idx}" title="Remover">✕</button>
-          </div>
+          <button class="seq-btn del" data-seq-del="${idx}" title="Remover parada">✕</button>
         </div>
       `;
     }).join('');
@@ -666,8 +1022,10 @@ const App = (() => {
     const existingIdx = v.stop_ids.lastIndexOf(sid);
 
     if (existingIdx >= 0 && !forceAppend) {
+      pushUndoSnapshot(`Remover parada #${sid}`);
       v.stop_ids.splice(existingIdx, 1);
     } else {
+      pushUndoSnapshot(`Adicionar parada #${sid}`);
       v.stop_ids.push(sid);
     }
     scheduleSave();
@@ -677,10 +1035,11 @@ const App = (() => {
   function handleMapShapeChanged(newCoords, exitDrawMode) {
     const v = getSelectedVariation();
     if (!v) return;
+    pushUndoSnapshot(exitDrawMode ? 'Desenhar novo shape' : 'Editar vértices do shape');
     v.shape = newCoords;
     if (exitDrawMode) {
       state.gisMode = 'edit-shape';
-      showToast(`Shape desenhado com ${newCoords.length} vértices!`, 'success');
+      showToast(`Shape desenhado com ${newCoords.length} vértices.`, 'success');
     }
     scheduleSave();
     const km = (GtfsEngine.polylineLengthMeters(v.shape || []) / 1000).toFixed(2);
@@ -688,13 +1047,12 @@ const App = (() => {
     if (exitDrawMode) renderVariationEditor(false);
   }
 
-  // ==================== TIMETABLE EDITÁVEL (SEMPRE EM ORDEM CRESCENTE DE SAÍDA) ====================
+  // ==================== TIMETABLE EDITAVEL ====================
 
   function renderTimetable() {
     const v = getSelectedVariation();
     if (!v) return;
 
-    // Garante sempre ordem crescente pelo horário de saída (departure)
     GtfsEngine.sortTimetable(v.timetable);
 
     const services = state.activeFeed.calendar.map((c) => c.service_id);
@@ -721,7 +1079,7 @@ const App = (() => {
 
     tbody.innerHTML = rowsIndexed.map(({ row, origIdx }, visualIdx) => {
       const dur = GtfsEngine.calcDurationMinutes(row.departure, row.arrival);
-      const durLabel = dur !== null ? `${dur} min` : '—';
+      const durLabel = dur !== null ? `${dur} min` : '-';
       const timeTag = String(row.departure || '').replace(/:/g, '').slice(0, 4);
       const previewTripId = `${v.id}_${row.service_id}_${timeTag}`;
       const svcOptions = services.map((s) =>
@@ -745,7 +1103,7 @@ const App = (() => {
     }).join('');
   }
 
-  // ==================== MODAIS: LINHA (CASCATA PADRÃO) & VARIAÇÃO ====================
+  // ==================== MODAIS ====================
 
   function openModal(modalId) {
     $('modal-backdrop').classList.remove('hidden');
@@ -772,7 +1130,7 @@ const App = (() => {
       $('mr-short-name').value = route.route_short_name;
       $('mr-long-name').value = route.route_long_name;
       $('mr-agency-id').value = route.agency_id;
-      const c = (route.route_color || '0074ff').replace('#', '');
+      const c = (route.route_color || '001a67').replace('#', '');
       const tc = (route.route_text_color || 'FFFFFF').replace('#', '');
       $('mr-color').value = `#${c.padEnd(6, '0').slice(0, 6)}`;
       $('mr-color-hex').value = c;
@@ -785,8 +1143,8 @@ const App = (() => {
       $('mr-route-id').value = '';
       $('mr-short-name').value = '';
       $('mr-long-name').value = '';
-      $('mr-color').value = '#0074ff';
-      $('mr-color-hex').value = '0074ff';
+      $('mr-color').value = '#001a67';
+      $('mr-color-hex').value = '001A67';
       $('mr-text-color').value = '#ffffff';
       $('mr-text-color-hex').value = 'FFFFFF';
       $('mr-cascade-info').classList.add('hidden');
@@ -802,7 +1160,7 @@ const App = (() => {
     const shortName = $('mr-short-name').value.trim();
     const longName = $('mr-long-name').value.trim();
     const agencyId = $('mr-agency-id').value;
-    const color = $('mr-color-hex').value.replace('#', '').trim() || '0074ff';
+    const color = $('mr-color-hex').value.replace('#', '').trim() || '001a67';
     const textColor = $('mr-text-color-hex').value.replace('#', '').trim() || 'FFFFFF';
 
     if (!newId) return;
@@ -814,6 +1172,8 @@ const App = (() => {
       }
       const route = f.routes.find((r) => r.route_id === origId);
       if (!route) return;
+
+      pushUndoSnapshot(`Editar linha ${origId}`);
       route.route_id = newId;
       route.route_short_name = shortName;
       route.route_long_name = longName;
@@ -821,7 +1181,6 @@ const App = (() => {
       route.route_color = color;
       route.route_text_color = textColor;
 
-      // Atualização em cascata sempre ativa por padrão
       let updatedVars = 0;
       if (newId !== origId) {
         f.variations.forEach((v) => {
@@ -847,8 +1206,8 @@ const App = (() => {
       renderRouteDetail(false);
       showToast(
         newId !== origId
-          ? `Linha renomeada para "${newId}" e ${updatedVars} variação(ões)/horários atualizados automaticamente!`
-          : 'Linha atualizada com sucesso!',
+          ? `Linha renomeada para "${newId}" (${updatedVars} variação(ões) atualizadas).`
+          : 'Linha atualizada.',
         'success'
       );
     } else {
@@ -856,6 +1215,7 @@ const App = (() => {
         showToast(`Já existe uma linha com route_id "${newId}".`, 'error');
         return;
       }
+      pushUndoSnapshot(`Criar linha ${newId}`);
       f.routes.push({
         route_id: newId,
         agency_id: agencyId,
@@ -882,7 +1242,7 @@ const App = (() => {
       closeModals();
       renderRoutesList();
       renderRouteDetail(false);
-      showToast(`Linha "${shortName}" criada com variação inicial IDA!`, 'success');
+      showToast(`Linha "${shortName}" criada.`, 'success');
     }
   }
 
@@ -926,17 +1286,19 @@ const App = (() => {
       }
       const v = f.variations.find((item) => item.id === origId);
       if (!v) return;
+      pushUndoSnapshot(`Renomear variação ${origId}`);
       v.id = newId;
       v.name = name || newId;
       v.direction_id = dir;
       v.headsign = headsign;
       state.selectedVariationId = newId;
-      showToast('Variação atualizada!', 'success');
+      showToast('Variação atualizada.', 'success');
     } else {
       if (f.variations.some((v) => v.id === newId)) {
         showToast(`Já existe uma variação/shape com ID "${newId}".`, 'error');
         return;
       }
+      pushUndoSnapshot(`Criar variação ${newId}`);
       f.variations.push({
         id: newId,
         route_id: route.route_id,
@@ -948,7 +1310,7 @@ const App = (() => {
         timetable: []
       });
       state.selectedVariationId = newId;
-      showToast(`Variação "${newId}" criada!`, 'success');
+      showToast(`Variação "${newId}" criada.`, 'success');
     }
     scheduleSave(true);
     closeModals();
@@ -956,7 +1318,63 @@ const App = (() => {
     renderRouteDetail(true);
   }
 
-  // ==================== VIEW 6: PONTOS DE ÔNIBUS (STOPS) ====================
+  function openHolidaySwapModal() {
+    const f = state.activeFeed;
+    if (!f || !f.calendar.length) return;
+    const options = f.calendar
+      .map((c) => `<option value="${escapeHtml(c.service_id)}">${escapeHtml(c.service_id)}</option>`)
+      .join('');
+    $('hs-remove-svc').innerHTML = options;
+    $('hs-add-svc').innerHTML = `<option value="">(Nenhum, apenas suspender)</option>` + options;
+
+    if (f.calendar.some((c) => c.service_id === 'dias_uteis')) $('hs-remove-svc').value = 'dias_uteis';
+    if (f.calendar.some((c) => c.service_id === 'domingo')) $('hs-add-svc').value = 'domingo';
+
+    openModal('modal-holiday-swap');
+  }
+
+  function handleHolidaySwapSubmit(e) {
+    e.preventDefault();
+    const f = state.activeFeed;
+    const rawDate = $('hs-date').value;
+    const gtfsDate = inputDateToGtfs(rawDate);
+    const removeSvc = $('hs-remove-svc').value;
+    const addSvc = $('hs-add-svc').value;
+
+    if (!gtfsDate || !removeSvc) return;
+    if (removeSvc === addSvc) {
+      showToast('Selecione calendários diferentes para suspender e ativar.', 'error');
+      return;
+    }
+
+    pushUndoSnapshot(`Exceção de feriado ${formatGtfsDateBR(gtfsDate)}`);
+    if (!Array.isArray(f.calendar_dates)) f.calendar_dates = [];
+
+    // Remove duplicatas exatas na mesma data/servico antes de inserir
+    f.calendar_dates = f.calendar_dates.filter(
+      (cd) => !(cd.date === gtfsDate && (cd.service_id === removeSvc || (addSvc && cd.service_id === addSvc)))
+    );
+
+    f.calendar_dates.push({
+      service_id: removeSvc,
+      date: gtfsDate,
+      exception_type: 2
+    });
+    if (addSvc) {
+      f.calendar_dates.push({
+        service_id: addSvc,
+        date: gtfsDate,
+        exception_type: 1
+      });
+    }
+
+    scheduleSave(true);
+    closeModals();
+    renderConfigsView();
+    showToast(`Exceção aplicada para ${formatGtfsDateBR(gtfsDate)}.`, 'success');
+  }
+
+  // ==================== VIEW 6: PONTOS DE ONIBUS (STOPS) ====================
 
   function initStopsView() {
     if (!state.activeFeed) return;
@@ -967,6 +1385,7 @@ const App = (() => {
     });
     MapEditor.invalidateStopsMap();
     renderStopsDirectoryList();
+    updateUndoButtons();
     MapEditor.renderStopsDirectory({
       stops: state.activeFeed.stops,
       selectedStopId: state.selectedStopId,
@@ -1021,7 +1440,7 @@ const App = (() => {
     });
     const usageEl = $('edit-stop-usage');
     if (!matchingRouteIds.size) {
-      usageEl.innerHTML = `<span class="muted" style="font-size:11.5px;">Nenhuma linha vinculada</span>`;
+      usageEl.innerHTML = `<span class="muted" style="font-size:12px;">Nenhuma linha vinculada</span>`;
     } else {
       usageEl.innerHTML = Array.from(matchingRouteIds).map((rid) => {
         const r = routesMap.get(rid);
@@ -1041,9 +1460,10 @@ const App = (() => {
       if (!isNaN(n) && n > maxNum) maxNum = n;
     });
     const newId = String(maxNum + 1);
+    pushUndoSnapshot(`Criar ponto #${newId}`);
     const newStop = {
       stop_id: newId,
-      stop_name: `Novo Ponto #${newId}`,
+      stop_name: `Ponto #${newId}`,
       stop_lat: lat,
       stop_lon: lon
     };
@@ -1054,12 +1474,13 @@ const App = (() => {
     $('btn-stops-add-mode').classList.add('btn-primary');
     scheduleSave(true);
     selectStopInDirectory(newId);
-    showToast(`Ponto #${newId} criado! Edite o nome no painel à direita.`, 'success');
+    showToast(`Ponto #${newId} criado. Edite o nome no painel à direita.`, 'success');
   }
 
   function handleMoveStopOnMap(stopId, newLat, newLon) {
     const stop = state.activeFeed.stops.find((s) => String(s.stop_id) === String(stopId));
     if (!stop) return;
+    pushUndoSnapshot(`Mover ponto #${stopId}`);
     stop.stop_lat = newLat;
     stop.stop_lon = newLon;
     if (String(state.selectedStopId) === String(stopId)) {
@@ -1067,7 +1488,7 @@ const App = (() => {
       $('edit-stop-lon').value = newLon;
     }
     scheduleSave();
-    showToast(`Ponto #${stopId} movido! Todas as viagens vinculadas foram atualizadas.`, 'success');
+    showToast(`Posição do ponto #${stopId} atualizada.`, 'success');
   }
 
   function handleSaveStopInspector(e) {
@@ -1082,11 +1503,13 @@ const App = (() => {
     const stop = f.stops.find((s) => String(s.stop_id) === origId);
     if (!stop) return;
 
+    if (newId !== origId && f.stops.some((s) => String(s.stop_id) === newId)) {
+      showToast(`Já existe um ponto com ID "${newId}".`, 'error');
+      return;
+    }
+
+    pushUndoSnapshot(`Editar ponto #${origId}`);
     if (newId !== origId) {
-      if (f.stops.some((s) => String(s.stop_id) === newId)) {
-        showToast(`Já existe um ponto com ID "${newId}".`, 'error');
-        return;
-      }
       f.variations.forEach((v) => {
         v.stop_ids = v.stop_ids.map((sid) => (String(sid) === origId ? newId : sid));
       });
@@ -1099,7 +1522,7 @@ const App = (() => {
 
     scheduleSave(true);
     selectStopInDirectory(stop.stop_id);
-    showToast('Ponto de ônibus atualizado!', 'success');
+    showToast('Ponto de ônibus atualizado.', 'success');
   }
 
   function handleDeleteStop() {
@@ -1108,6 +1531,7 @@ const App = (() => {
     if (!sid) return;
     if (!confirm(`Excluir o ponto #${sid}? Ele também será removido das variações que o utilizam.`)) return;
 
+    pushUndoSnapshot(`Excluir ponto #${sid}`);
     f.stops = f.stops.filter((s) => String(s.stop_id) !== sid);
     f.variations.forEach((v) => {
       v.stop_ids = v.stop_ids.filter((id) => String(id) !== sid);
@@ -1125,11 +1549,13 @@ const App = (() => {
     showToast(`Ponto #${sid} excluído.`, 'info');
   }
 
-  // ==================== VIEW 7: CONFIGURAÇÕES DO FEED ====================
+  // ==================== VIEW 7: CONFIGURACOES E FERIADOS ====================
 
   function renderConfigsView() {
     const f = state.activeFeed;
     if (!f) return;
+    if (!Array.isArray(f.calendar_dates)) f.calendar_dates = [];
+
     const fi = f.feed_info || {};
     $('cfg-feed-publisher-name').value = fi.feed_publisher_name || '';
     $('cfg-feed-publisher-url').value = fi.feed_publisher_url || '';
@@ -1162,11 +1588,38 @@ const App = (() => {
         <td><button class="btn btn-xs btn-danger-ghost cal-del" data-idx="${idx}">✕</button></td>
       </tr>
     `).join('');
+
+    const services = f.calendar.map((c) => c.service_id);
+    const cdTbody = $('cfg-caldates-tbody');
+    if (!f.calendar_dates.length) {
+      cdTbody.innerHTML = `<tr><td colspan="4" class="center muted" style="padding:20px;">Nenhuma exceção ou feriado cadastrado. Clique em <strong>Trocar Grade em Feriado</strong> ou <strong>Adicionar Exceção</strong>.</td></tr>`;
+    } else {
+      cdTbody.innerHTML = f.calendar_dates.map((cd, idx) => {
+        const svcOpts = services.map((s) =>
+          `<option value="${escapeHtml(s)}" ${s === cd.service_id ? 'selected' : ''}>${escapeHtml(s)}</option>`
+        ).join('');
+        return `
+          <tr data-cd-idx="${idx}">
+            <td><input type="date" class="cd-date" value="${gtfsDateToInput(cd.date)}" /></td>
+            <td><select class="cd-svc">${svcOpts}</select></td>
+            <td>
+              <select class="cd-type">
+                <option value="2" ${Number(cd.exception_type) === 2 ? 'selected' : ''}>2 - Remover serviço (não operar nesta data)</option>
+                <option value="1" ${Number(cd.exception_type) === 1 ? 'selected' : ''}>1 - Adicionar serviço (operar nesta data)</option>
+              </select>
+            </td>
+            <td><button class="btn btn-xs btn-danger-ghost cd-del" data-idx="${idx}">✕</button></td>
+          </tr>
+        `;
+      }).join('');
+    }
   }
 
   function saveAllConfigsFromDom() {
     const f = state.activeFeed;
     if (!f) return;
+
+    pushUndoSnapshot('Salvar configurações do feed');
 
     f.feed_info = {
       feed_publisher_name: $('cfg-feed-publisher-name').value.trim(),
@@ -1210,13 +1663,40 @@ const App = (() => {
     });
     if (newCalendars.length) f.calendar = newCalendars;
 
+    const newCalDates = [];
+    document.querySelectorAll('#cfg-caldates-tbody tr[data-cd-idx]').forEach((tr) => {
+      const dt = inputDateToGtfs(tr.querySelector('.cd-date').value);
+      const svc = tr.querySelector('.cd-svc').value.trim();
+      const etype = parseInt(tr.querySelector('.cd-type').value, 10) === 1 ? 1 : 2;
+      if (dt && svc) {
+        newCalDates.push({ service_id: svc, date: dt, exception_type: etype });
+      }
+    });
+    f.calendar_dates = newCalDates;
+
     scheduleSave(true);
-    showToast('Configurações do feed salvas!', 'success');
+    renderConfigsView();
+    showToast('Configurações e feriados salvos.', 'success');
   }
 
   // ==================== EVENT LISTENERS ====================
 
   function bindEvents() {
+    // Atalho global Ctrl+Z para Desfazer
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        const tag = (e.target?.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        if (state.activeFeed && state.undoStack.length > 0) {
+          e.preventDefault();
+          performUndo();
+        }
+      }
+    });
+
+    $('btn-undo-action').addEventListener('click', performUndo);
+    $('btn-undo-stops').addEventListener('click', performUndo);
+
     // Sidebar & goto buttons
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.dataset.view));
@@ -1229,46 +1709,19 @@ const App = (() => {
     // Export & overview
     $('sidebar-btn-export').addEventListener('click', () => exportFeedAsZip(state.activeFeed));
     $('btn-overview-export-zip').addEventListener('click', () => exportFeedAsZip(state.activeFeed));
-    $('btn-overview-backup-json').addEventListener('click', () => {
-      if (state.activeFeed) handleFeedCardAction('backup-json', state.activeFeed.id);
-    });
     $('btn-revalidate').addEventListener('click', renderOverview);
 
-    // Meus Feeds actions
+    // Meus Feeds actions & Adicionar Feed (.zip)
     $('feeds-grid').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-feed-action]');
       if (!btn) return;
       handleFeedCardAction(btn.dataset.feedAction, btn.dataset.id);
     });
 
-    $('btn-restore-default-feed').addEventListener('click', async () => {
-      try {
-        state.feeds = await FeedStorage.ensureDefaultFeedLoaded(true);
-        updateSidebarCounters();
-        renderMyFeeds();
-        showToast('Feed Base de Itajaí restaurado com sucesso!', 'success');
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    });
-
-    $('btn-import-json-backup').addEventListener('click', () => $('input-json-backup').click());
-    $('input-json-backup').addEventListener('change', async (e) => {
+    $('btn-add-feed-zip').addEventListener('click', () => $('input-gtfs-zip').click());
+    $('input-gtfs-zip').addEventListener('change', (e) => {
       const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const text = await file.text();
-        const feed = JSON.parse(text);
-        if (!feed.routes || !feed.stops || !feed.variations) throw new Error('Arquivo JSON inválido.');
-        feed.id = GtfsEngine.generateId('feed');
-        await FeedStorage.saveFeed(feed);
-        state.feeds = await FeedStorage.getAllFeeds();
-        updateSidebarCounters();
-        renderMyFeeds();
-        showToast(`Backup "${feed.name}" restaurado em Meus Feeds!`, 'success');
-      } catch (err) {
-        showToast('Erro ao carregar backup JSON: ' + err.message, 'error');
-      }
+      if (file) handleGtfsZipFile(file);
       e.target.value = '';
     });
 
@@ -1276,26 +1729,88 @@ const App = (() => {
     $('form-create-from-existing').addEventListener('submit', handleCreateFromExisting);
     $('form-create-blank').addEventListener('submit', handleCreateBlank);
 
-    // Importar GTFS (.zip)
-    const dropzone = $('zip-dropzone');
-    const zipInput = $('input-gtfs-zip');
-    $('btn-select-zip').addEventListener('click', (e) => { e.stopPropagation(); zipInput.click(); });
-    dropzone.addEventListener('click', () => zipInput.click());
-    dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
-    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
-    dropzone.addEventListener('drop', (e) => {
-      e.preventDefault();
-      dropzone.classList.remove('dragover');
-      const file = e.dataTransfer.files?.[0];
-      if (file) handleGtfsZipFile(file);
+    // Visualizar GTFS
+    $('viewer-feed-select').addEventListener('change', async (e) => {
+      const val = e.target.value;
+      if (!val || val === '__external__') return;
+      const f = await FeedStorage.getFeed(val);
+      if (f) loadFeedIntoViewer(f, false);
     });
-    zipInput.addEventListener('change', (e) => {
+
+    $('btn-viewer-upload-zip').addEventListener('click', () => $('input-viewer-zip').click());
+    $('input-viewer-zip').addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
-      if (file) handleGtfsZipFile(file);
+      if (!file) return;
+      try {
+        showToast(`Carregando ${file.name} no visualizador...`, 'info');
+        const feed = await GtfsEngine.importGtfsZip(file);
+        loadFeedIntoViewer(feed, true);
+        showToast('GTFS carregado para visualização.', 'success');
+      } catch (err) {
+        showToast('Erro ao abrir GTFS: ' + err.message, 'error');
+      }
       e.target.value = '';
     });
 
-    // Linhas & Variações
+    $('btn-viewer-save-to-feeds').addEventListener('click', async () => {
+      if (!state.viewerFeed) return;
+      const copy = JSON.parse(JSON.stringify(state.viewerFeed));
+      copy.id = GtfsEngine.generateId('feed');
+      await FeedStorage.saveFeed(copy);
+      state.feeds = await FeedStorage.getAllFeeds();
+      state.viewerIsExternal = false;
+      updateSidebarCounters();
+      await initViewerView();
+      $('viewer-feed-select').value = copy.id;
+      $('btn-viewer-save-to-feeds').classList.add('hidden');
+      showToast(`Feed "${copy.name}" salvo em Meus Feeds.`, 'success');
+    });
+
+    $('viewer-stop-search').addEventListener('input', renderViewerHome);
+    $('viewer-stops-list').addEventListener('click', (e) => {
+      const item = e.target.closest('[data-viewer-stop]');
+      if (item) handleViewerSelectStop(item.dataset.viewerStop);
+    });
+    $('btn-viewer-back-stops').addEventListener('click', () => {
+      state.viewerSelectedStopId = null;
+      state.viewerSelectedTripUid = null;
+      renderViewerHome();
+      if (state.viewerFeed) {
+        MapEditor.renderViewerMap({
+          allStops: state.viewerFeed.stops,
+          selectedStopId: null,
+          selectedTrip: null,
+          fitBounds: false
+        });
+      }
+    });
+    $('viewer-service-filter').addEventListener('change', (e) => {
+      state.viewerFilterService = e.target.value;
+      renderViewerStopTrips();
+    });
+    $('viewer-route-filter').addEventListener('change', (e) => {
+      state.viewerFilterRoute = e.target.value;
+      renderViewerStopTrips();
+    });
+    $('viewer-stop-trips-list').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-viewer-trip]');
+      if (row) handleViewerSelectTrip(row.dataset.viewerTrip);
+    });
+    $('btn-viewer-back-to-stop').addEventListener('click', () => {
+      if (state.viewerSelectedStopId) {
+        handleViewerSelectStop(state.viewerSelectedStopId);
+      } else {
+        renderViewerHome();
+      }
+    });
+    $('viewer-trip-stops-list').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-viewer-focus-stop]');
+      if (!row || !state.viewerFeed) return;
+      const stop = state.viewerFeed.stops.find((s) => String(s.stop_id) === String(row.dataset.viewerFocusStop));
+      if (stop) MapEditor.focusViewerPoint(stop.stop_lat, stop.stop_lon);
+    });
+
+    // Linhas & Variacoes
     $('route-search-input').addEventListener('input', renderRoutesList);
     $('routes-list').addEventListener('click', (e) => {
       const item = e.target.closest('.route-list-item');
@@ -1310,7 +1825,8 @@ const App = (() => {
     $('btn-delete-route').addEventListener('click', () => {
       const r = getSelectedRoute();
       if (!r) return;
-      if (!confirm(`Excluir a linha "${r.route_short_name} - ${r.route_long_name}" e todas as suas variações/horários?`)) return;
+      if (!confirm(`Excluir a linha "${r.route_short_name} - ${r.route_long_name}" e todas as suas variações?`)) return;
+      pushUndoSnapshot(`Excluir linha ${r.route_short_name}`);
       state.activeFeed.routes = state.activeFeed.routes.filter((x) => x.route_id !== r.route_id);
       state.activeFeed.variations = state.activeFeed.variations.filter((v) => v.route_id !== r.route_id);
       state.selectedRouteId = state.activeFeed.routes[0]?.route_id || null;
@@ -1321,7 +1837,7 @@ const App = (() => {
       showToast('Linha excluída.', 'info');
     });
 
-    // Variações Tabs & CRUD
+    // Variacoes Tabs & CRUD
     $('variations-tabs').addEventListener('click', (e) => {
       const tab = e.target.closest('.var-tab');
       if (!tab) return;
@@ -1348,6 +1864,7 @@ const App = (() => {
         showToast(`Já existe uma variação com ID "${newId}".`, 'error');
         return;
       }
+      pushUndoSnapshot(`Duplicar variação ${v.id}`);
       const copy = JSON.parse(JSON.stringify(v));
       copy.id = newId;
       copy.name = newName;
@@ -1357,12 +1874,13 @@ const App = (() => {
       scheduleSave(true);
       renderRoutesList();
       renderRouteDetail(true);
-      showToast(`Variação "${newId}" duplicada com sucesso!`, 'success');
+      showToast(`Variação "${newId}" duplicada.`, 'success');
     });
     $('btn-delete-variation').addEventListener('click', () => {
       const v = getSelectedVariation();
       if (!v) return;
       if (!confirm(`Excluir a variação "${v.id}" e todos os seus horários?`)) return;
+      pushUndoSnapshot(`Excluir variação ${v.id}`);
       state.activeFeed.variations = state.activeFeed.variations.filter((x) => x.id !== v.id);
       state.selectedVariationId = null;
       scheduleSave(true);
@@ -1371,7 +1889,7 @@ const App = (() => {
       showToast('Variação excluída.', 'info');
     });
 
-    // Sub-abas da Variação (GIS vs Timetable)
+    // Sub-abas da Variacao (GIS vs Timetable)
     document.querySelectorAll('.subtab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.activeVarTab = btn.dataset.vartab;
@@ -1379,26 +1897,24 @@ const App = (() => {
       });
     });
 
-    // Metadados inline da variação (apenas Headsign)
-    $('var-headsign-input').addEventListener('input', (e) => {
+    // Headsign inline
+    $('var-headsign-input').addEventListener('focus', () => {
+      $('var-headsign-input').dataset.prevVal = $('var-headsign-input').value;
+    });
+    $('var-headsign-input').addEventListener('change', (e) => {
       const v = getSelectedVariation();
       if (!v) return;
-      v.headsign = e.target.value;
-      scheduleSave();
-    });
-    $('btn-auto-headsign').addEventListener('click', () => {
-      const v = getSelectedVariation();
-      if (!v || !v.stop_ids.length) return;
-      const lastSid = v.stop_ids[v.stop_ids.length - 1];
-      const stop = state.activeFeed.stops.find((s) => String(s.stop_id) === String(lastSid));
-      if (!stop) return;
-      v.headsign = GtfsEngine.cleanStopHeadsign(stop.stop_name);
-      $('var-headsign-input').value = v.headsign;
-      scheduleSave();
-      showToast(`Letreiro preenchido: "${v.headsign}"`, 'success');
+      const prev = e.target.dataset.prevVal ?? '';
+      if (prev !== e.target.value) {
+        const tempCurrent = e.target.value;
+        v.headsign = prev;
+        pushUndoSnapshot('Alterar letreiro');
+        v.headsign = tempCurrent;
+        scheduleSave();
+      }
     });
 
-    // Ferramentas GIS (somente Selecionar Paradas + Editar/Desenhar Shape + Excluir Shape)
+    // Ferramentas GIS
     $('tool-mode-stops').addEventListener('click', () => {
       state.gisMode = 'stops';
       renderVariationEditor(false);
@@ -1415,11 +1931,12 @@ const App = (() => {
       const v = getSelectedVariation();
       if (!v || !variationHasShape(v)) return;
       if (!confirm('Excluir o shape atual desta variação? Depois você poderá clicar em "Desenhar Shape" para traçar um novo.')) return;
+      pushUndoSnapshot(`Excluir shape de ${v.id}`);
       v.shape = [];
       state.gisMode = 'stops';
       scheduleSave(true);
       renderVariationEditor(false);
-      showToast('Shape excluído! Agora você pode clicar em "Desenhar Shape".', 'info');
+      showToast('Shape excluído. Clique em "Desenhar Shape" para traçar um novo.', 'info');
     });
 
     $('chk-show-all-stops').addEventListener('change', (e) => {
@@ -1427,25 +1944,76 @@ const App = (() => {
       renderVariationEditor(false);
     });
 
-    // Sequência de paradas (lista lateral direita)
-    $('var-stops-list').addEventListener('click', (e) => {
+    // Sequencia de paradas: Drag & Drop + Remover + Focar no mapa
+    const seqListEl = $('var-stops-list');
+
+    seqListEl.addEventListener('dragstart', (e) => {
+      const item = e.target.closest('.seq-item[data-seq-idx]');
+      if (!item) return;
+      state.dragStopFromIdx = parseInt(item.dataset.seqIdx, 10);
+      item.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(state.dragStopFromIdx));
+    });
+
+    seqListEl.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const item = e.target.closest('.seq-item[data-seq-idx]');
+      seqListEl.querySelectorAll('.seq-item').forEach((el) => {
+        el.classList.remove('drag-over-top', 'drag-over-bottom');
+      });
+      if (!item) return;
+      const rect = item.getBoundingClientRect();
+      const isTop = e.clientY < rect.top + rect.height / 2;
+      item.classList.add(isTop ? 'drag-over-top' : 'drag-over-bottom');
+    });
+
+    seqListEl.addEventListener('dragleave', (e) => {
+      const item = e.target.closest('.seq-item[data-seq-idx]');
+      if (item) item.classList.remove('drag-over-top', 'drag-over-bottom');
+    });
+
+    seqListEl.addEventListener('dragend', () => {
+      state.dragStopFromIdx = null;
+      seqListEl.querySelectorAll('.seq-item').forEach((el) => {
+        el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
+      });
+    });
+
+    seqListEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const v = getSelectedVariation();
+      const targetItem = e.target.closest('.seq-item[data-seq-idx]');
+      const fromIdx = state.dragStopFromIdx;
+      seqListEl.querySelectorAll('.seq-item').forEach((el) => {
+        el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
+      });
+      if (!v || fromIdx === null || !targetItem) return;
+
+      const toIdxRaw = parseInt(targetItem.dataset.seqIdx, 10);
+      const rect = targetItem.getBoundingClientRect();
+      const insertAfter = e.clientY >= rect.top + rect.height / 2;
+      let insertIdx = insertAfter ? toIdxRaw + 1 : toIdxRaw;
+      if (fromIdx < insertIdx) insertIdx -= 1;
+
+      if (insertIdx === fromIdx || insertIdx < 0 || insertIdx >= v.stop_ids.length) return;
+
+      pushUndoSnapshot('Reordenar paradas');
+      const [moved] = v.stop_ids.splice(fromIdx, 1);
+      v.stop_ids.splice(insertIdx, 0, moved);
+      state.dragStopFromIdx = null;
+      scheduleSave();
+      renderRouteDetail(false);
+    });
+
+    seqListEl.addEventListener('click', (e) => {
       const v = getSelectedVariation();
       if (!v) return;
-      const moveBtn = e.target.closest('[data-seq-move]');
-      if (moveBtn) {
-        const idx = parseInt(moveBtn.dataset.idx, 10);
-        const dir = moveBtn.dataset.seqMove;
-        const swap = dir === 'up' ? idx - 1 : idx + 1;
-        if (swap >= 0 && swap < v.stop_ids.length) {
-          [v.stop_ids[idx], v.stop_ids[swap]] = [v.stop_ids[swap], v.stop_ids[idx]];
-          scheduleSave();
-          renderRouteDetail(false);
-        }
-        return;
-      }
       const delBtn = e.target.closest('[data-seq-del]');
       if (delBtn) {
         const idx = parseInt(delBtn.dataset.seqDel, 10);
+        pushUndoSnapshot(`Remover parada #${v.stop_ids[idx]}`);
         v.stop_ids.splice(idx, 1);
         scheduleSave();
         renderRouteDetail(false);
@@ -1462,22 +2030,24 @@ const App = (() => {
     $('btn-reverse-stops').addEventListener('click', () => {
       const v = getSelectedVariation();
       if (!v?.stop_ids.length) return;
+      pushUndoSnapshot('Inverter ordem das paradas');
       v.stop_ids.reverse();
       scheduleSave();
       renderRouteDetail(false);
-      showToast('Ordem das paradas invertida!', 'success');
+      showToast('Ordem das paradas invertida.', 'success');
     });
 
     $('btn-clear-stops').addEventListener('click', () => {
       const v = getSelectedVariation();
       if (!v?.stop_ids.length) return;
       if (!confirm('Remover todas as paradas desta variação?')) return;
+      pushUndoSnapshot('Limpar paradas da variação');
       v.stop_ids = [];
       scheduleSave();
       renderRouteDetail(false);
     });
 
-    // Timetable events (sempre ordenados por partida crescente)
+    // Timetable events
     $('tt-service-filters').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-tt-svc]');
       if (!btn) return;
@@ -1488,6 +2058,7 @@ const App = (() => {
     $('btn-tt-add-row').addEventListener('click', () => {
       const v = getSelectedVariation();
       if (!v) return;
+      pushUndoSnapshot('Adicionar horário');
       const defaultSvc = state.ttFilterService !== 'ALL'
         ? state.ttFilterService
         : (state.activeFeed.calendar[0]?.service_id || 'dias_uteis');
@@ -1514,6 +2085,7 @@ const App = (() => {
       const row = v.timetable[idx];
       if (!row) return;
 
+      pushUndoSnapshot('Alterar horário');
       row.service_id = tr.querySelector('.tt-inp-svc').value;
       row.departure = tr.querySelector('.tt-inp-dep').value;
       row.arrival = tr.querySelector('.tt-inp-arr').value;
@@ -1529,10 +2101,12 @@ const App = (() => {
       if (!tr || !v) return;
       const idx = parseInt(tr.dataset.ttIdx, 10);
       if (e.target.closest('.tt-btn-del')) {
+        pushUndoSnapshot('Excluir horário');
         v.timetable.splice(idx, 1);
         scheduleSave();
         renderRouteDetail(false);
       } else if (e.target.closest('.tt-btn-dup')) {
+        pushUndoSnapshot('Duplicar horário');
         v.timetable.splice(idx + 1, 0, { ...v.timetable[idx] });
         GtfsEngine.sortTimetable(v.timetable);
         scheduleSave();
@@ -1547,9 +2121,10 @@ const App = (() => {
     });
     $('form-modal-route').addEventListener('submit', handleSaveRouteModal);
     $('form-modal-variation').addEventListener('submit', handleSaveVariationModal);
+    $('form-holiday-swap').addEventListener('submit', handleHolidaySwapSubmit);
 
-    // Sincronizar color pickers
-    $('mr-color').addEventListener('input', (e) => { $('mr-color-hex').value = e.target.value.replace('#', ''); });
+    // Color pickers
+    $('mr-color').addEventListener('input', (e) => { $('mr-color-hex').value = e.target.value.replace('#', '').toUpperCase(); });
     $('mr-color-hex').addEventListener('input', (e) => {
       const hex = e.target.value.replace('#', '');
       if (/^[0-9a-fA-F]{6}$/.test(hex)) $('mr-color').value = `#${hex}`;
@@ -1583,7 +2158,7 @@ const App = (() => {
       MapEditor.setStopsAddMode(state.stopsAddMode);
       $('btn-stops-add-mode').classList.toggle('btn-secondary', state.stopsAddMode);
       $('btn-stops-add-mode').classList.toggle('btn-primary', !state.stopsAddMode);
-      if (state.stopsAddMode) showToast('Clique em qualquer local do mapa para adicionar um novo ponto de ônibus.', 'info');
+      if (state.stopsAddMode) showToast('Clique no mapa para adicionar um novo ponto de ônibus.', 'info');
     });
     $('chk-stops-drag-mode').addEventListener('change', (e) => {
       state.stopsDragMode = e.target.checked;
@@ -1599,9 +2174,10 @@ const App = (() => {
     $('form-edit-stop').addEventListener('submit', handleSaveStopInspector);
     $('btn-delete-stop').addEventListener('click', handleDeleteStop);
 
-    // Configs View
+    // Configs & Calendar Dates View
     $('btn-save-all-configs').addEventListener('click', saveAllConfigsFromDom);
     $('btn-add-agency').addEventListener('click', () => {
+      pushUndoSnapshot('Adicionar operadora');
       state.activeFeed.agency.push({
         agency_id: `AGENCY_${state.activeFeed.agency.length + 1}`,
         agency_name: 'Nova Operadora',
@@ -1612,6 +2188,7 @@ const App = (() => {
       renderConfigsView();
     });
     $('btn-add-calendar').addEventListener('click', () => {
+      pushUndoSnapshot('Adicionar calendário');
       const fi = state.activeFeed.feed_info || {};
       state.activeFeed.calendar.push({
         service_id: `servico_${state.activeFeed.calendar.length + 1}`,
@@ -1621,6 +2198,20 @@ const App = (() => {
       });
       renderConfigsView();
     });
+    $('btn-add-cal-date').addEventListener('click', () => {
+      pushUndoSnapshot('Adicionar exceção de feriado');
+      if (!Array.isArray(state.activeFeed.calendar_dates)) state.activeFeed.calendar_dates = [];
+      const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const defaultSvc = state.activeFeed.calendar[0]?.service_id || 'dias_uteis';
+      state.activeFeed.calendar_dates.push({
+        service_id: defaultSvc,
+        date: today,
+        exception_type: 2
+      });
+      renderConfigsView();
+    });
+    $('btn-holiday-swap').addEventListener('click', openHolidaySwapModal);
+
     $('cfg-agency-tbody').addEventListener('click', (e) => {
       const btn = e.target.closest('.ag-del');
       if (!btn) return;
@@ -1628,6 +2219,7 @@ const App = (() => {
         showToast('O feed precisa de pelo menos uma operadora.', 'error');
         return;
       }
+      pushUndoSnapshot('Remover operadora');
       state.activeFeed.agency.splice(parseInt(btn.dataset.idx, 10), 1);
       renderConfigsView();
     });
@@ -1638,7 +2230,15 @@ const App = (() => {
         showToast('O feed precisa de pelo menos um calendário.', 'error');
         return;
       }
+      pushUndoSnapshot('Remover calendário');
       state.activeFeed.calendar.splice(parseInt(btn.dataset.idx, 10), 1);
+      renderConfigsView();
+    });
+    $('cfg-caldates-tbody').addEventListener('click', (e) => {
+      const btn = e.target.closest('.cd-del');
+      if (!btn) return;
+      pushUndoSnapshot('Remover exceção de feriado');
+      state.activeFeed.calendar_dates.splice(parseInt(btn.dataset.idx, 10), 1);
       renderConfigsView();
     });
   }
@@ -1647,7 +2247,7 @@ const App = (() => {
 
   async function init() {
     bindEvents();
-    state.feeds = await FeedStorage.ensureDefaultFeedLoaded(false);
+    state.feeds = await FeedStorage.getAllFeeds();
     updateSidebarCounters();
     renderMyFeeds();
     refreshIcons();
