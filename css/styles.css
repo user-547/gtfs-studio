@@ -1,24 +1,15 @@
 /* =========================================================
    GTFS Studio | Prefeitura de Itajai
-   Identidade Visual baseada no Manual da Marca PMI
-   Cores oficiais:
-   - Azul Principal (PANTONE 2758C): #001a67
-   - Azul Escuro (PANTONE 2768C): #000345
-   - Azul Medio (PANTONE 661C): #1a378e
-   - Amarelo Principal (PANTONE 108C): #ffe100
-   - Cinza Institucional (PANTONE 428C): #c3c4c4
-   - Laranja Destaque (PANTONE 144C): #ee8c00
+   Paleta Institucional: Branco (#ffffff) e Azul Del Rey (#001a67 / #1a378e)
    ========================================================= */
 
 :root {
   --pmi-navy: #001a67;
   --pmi-navy-dark: #000345;
   --pmi-blue: #1a378e;
-  --pmi-yellow: #ffe100;
   --pmi-gray: #c3c4c4;
-  --pmi-orange: #ee8c00;
 
-  --bg: #f3f5f9;
+  --bg: #f4f6fa;
   --surface: #ffffff;
   --surface-2: #f8fafc;
   --border: #dde3ec;
@@ -85,77 +76,57 @@ code {
   width: 100vw;
 }
 
-/* ==================== SIDEBAR (IDENTIDADE PMI) ==================== */
+/* ==================== SIDEBAR (AZUL DEL REY E BRANCO) ==================== */
 .sidebar {
-  width: 262px;
-  min-width: 262px;
+  width: 264px;
+  min-width: 264px;
   background: var(--pmi-navy);
-  color: #e2e8f0;
+  color: #ffffff;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--pmi-navy-dark);
+  position: relative;
+  overflow: hidden;
   z-index: 20;
 }
 
 .sidebar-brand {
-  padding: 16px 16px 14px;
+  padding: 18px 18px 14px;
   background: var(--pmi-navy-dark);
-  border-bottom: 3px solid var(--pmi-yellow);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
 }
 
-.pmi-brand-lockup {
+.pmi-logo-box {
   display: flex;
   align-items: center;
-  gap: 11px;
+  justify-content: flex-start;
+  padding: 2px 0;
 }
 
-.pmi-flag {
-  width: 54px;
-  height: 38px;
-  border-radius: 2px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  flex-shrink: 0;
+.pmi-logo-img {
+  width: 100%;
+  max-width: 214px;
+  height: auto;
+  display: block;
+  object-fit: contain;
 }
 
-.pmi-brand-text {
-  line-height: 1;
+.pmi-app-bar {
+  margin-top: 12px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
-.pmi-city {
-  font-size: 23px;
+.pmi-app-title {
+  font-size: 12px;
   font-weight: 700;
-  color: #ffffff;
-  letter-spacing: -0.02em;
-}
-
-.pmi-sub {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: var(--pmi-yellow);
-  margin-top: 2px;
-}
-
-.pmi-dept {
-  margin-top: 9px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: #dbe4ff;
-  line-height: 1.25;
-}
-
-.pmi-app-tag {
-  display: inline-block;
-  margin-top: 6px;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: rgba(255, 225, 0, 0.16);
-  color: var(--pmi-yellow);
-  border: 1px solid rgba(255, 225, 0, 0.35);
+  color: #ffffff;
+  opacity: 0.92;
 }
 
 .sidebar-nav {
@@ -165,13 +136,15 @@ code {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  position: relative;
+  z-index: 2;
 }
 
 .nav-section-label {
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: #93a8d8;
+  color: rgba(255, 255, 255, 0.62);
   padding: 8px 10px 4px;
 }
 
@@ -190,7 +163,7 @@ code {
   border-radius: 6px;
   border: none;
   background: transparent;
-  color: #e2e8f0;
+  color: rgba(255, 255, 255, 0.88);
   font-family: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -211,8 +184,9 @@ code {
 }
 
 .nav-item.active {
-  background: var(--pmi-yellow);
-  color: var(--pmi-navy-dark);
+  background: #ffffff;
+  color: var(--pmi-navy);
+  box-shadow: 0 2px 6px rgba(0, 3, 69, 0.25);
 }
 
 .nav-badge {
@@ -221,7 +195,7 @@ code {
   font-weight: 700;
   padding: 1px 7px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
 }
 
@@ -231,8 +205,8 @@ code {
 }
 
 .active-feed-pill {
-  background: var(--pmi-navy-dark);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 6px;
   padding: 9px 11px;
   margin: 4px 2px 8px;
@@ -252,7 +226,7 @@ code {
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
-  color: #b4c4e8;
+  color: rgba(255, 255, 255, 0.78);
   margin-top: 3px;
 }
 
@@ -260,13 +234,24 @@ code {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #22c55e;
+  background: #4ade80;
   display: inline-block;
 }
 
 .sidebar-footer {
-  padding: 14px 12px;
+  padding: 12px 12px 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.14);
+  position: relative;
+  z-index: 2;
+}
+
+.pmi-triangles-pattern {
+  width: 100%;
+  height: 54px;
+  display: block;
+  flex-shrink: 0;
+  pointer-events: none;
+  opacity: 0.95;
 }
 
 /* ==================== MAIN CONTENT ==================== */
@@ -365,13 +350,14 @@ code {
   background: var(--pmi-blue);
 }
 
-.btn-accent {
-  background: var(--pmi-yellow);
-  color: var(--pmi-navy-dark);
+.btn-white {
+  background: #ffffff;
+  color: var(--pmi-navy);
   font-weight: 700;
+  box-shadow: 0 2px 6px rgba(0, 3, 69, 0.25);
 }
-.btn-accent:hover:not(:disabled) {
-  background: #f5d600;
+.btn-white:hover:not(:disabled) {
+  background: #eef2fb;
 }
 
 .btn-secondary {
@@ -573,7 +559,7 @@ input:focus, select:focus {
 }
 
 .feed-card.is-active {
-  border-top-color: var(--pmi-yellow);
+  border-top-color: var(--pmi-blue);
   box-shadow: 0 0 0 2px rgba(0, 26, 103, 0.22);
 }
 
@@ -595,8 +581,8 @@ input:focus, select:focus {
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 4px;
-  background: var(--pmi-yellow);
-  color: var(--pmi-navy-dark);
+  background: var(--pmi-navy);
+  color: #ffffff;
 }
 
 .feed-card-desc {
@@ -1903,7 +1889,7 @@ input:focus, select:focus {
 
 .toast.success { border-left: 4px solid #22c55e; }
 .toast.error   { border-left: 4px solid #ef4444; }
-.toast.info    { border-left: 4px solid var(--pmi-yellow); }
+.toast.info    { border-left: 4px solid #93c5fd; }
 
 @keyframes slideIn {
   from { transform: translateY(10px); opacity: 0; }

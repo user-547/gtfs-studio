@@ -22,34 +22,12 @@
     <!-- ==================== BARRA LATERAL ==================== -->
     <aside class="sidebar">
       <div class="sidebar-brand">
-        <div class="pmi-brand-lockup">
-          <!-- Bandeira oficial estilizada de Itajaí (Manual de Marca PMI) -->
-          <svg class="pmi-flag" viewBox="0 0 120 84" xmlns="http://www.w3.org/2000/svg" aria-label="Bandeira de Itajaí">
-            <rect width="120" height="84" fill="#ffe100" />
-            <!-- 4 triângulos em Azul Institucional #001a67 -->
-            <polygon points="0,0 60,42 0,42" fill="#001a67" />
-            <polygon points="60,0 120,0 60,42" fill="#001a67" />
-            <polygon points="60,42 120,42 120,84" fill="#001a67" />
-            <polygon points="60,42 60,84 0,84" fill="#001a67" />
-            <!-- Escudo central -->
-            <g transform="translate(47, 25)">
-              <path d="M0,0 H26 V19 C26,28 13,34 13,34 C13,34 0,28 0,19 Z" fill="#001a67" stroke="#ffffff" stroke-width="1.2" />
-              <rect x="0.6" y="0.6" width="24.8" height="8.5" fill="#c3c4c4" />
-              <!-- Cruz florenciada vermelha -->
-              <path d="M13,2.2 V7.6 M10.3,4.9 H15.7" stroke="#b91c1c" stroke-width="1.6" stroke-linecap="round" />
-              <!-- Faixa ondada branca -->
-              <path d="M1,18 Q7,15 13,18 T25,18" fill="none" stroke="#ffffff" stroke-width="2.4" />
-              <!-- Âncora amarela -->
-              <path d="M13,12 V27 M9.5,14.5 H16.5 M8,23 C8,27.5 18,27.5 18,23" fill="none" stroke="#ffe100" stroke-width="1.7" stroke-linecap="round" />
-            </g>
-          </svg>
-          <div class="pmi-brand-text">
-            <div class="pmi-city">Itajaí</div>
-            <div class="pmi-sub">PREFEITURA</div>
-          </div>
+        <div class="pmi-logo-box">
+          <img src="assets/logo-pmi-branca.png" alt="Prefeitura de Itajaí - Secretaria de Desenvolvimento Urbano e Habitação" class="pmi-logo-img" />
         </div>
-        <div class="pmi-dept">Desenvolvimento Urbano e Habitação</div>
-        <div class="pmi-app-tag">GTFS Studio</div>
+        <div class="pmi-app-bar">
+          <span class="pmi-app-title">GTFS Studio</span>
+        </div>
       </div>
 
       <nav class="sidebar-nav">
@@ -94,17 +72,31 @@
           </button>
           <button class="nav-item" data-view="feed-config">
             <i data-lucide="sliders-horizontal"></i>
-            <span>Configurações e Feriados</span>
+            <span>Configurações do Feed</span>
           </button>
         </div>
       </nav>
 
       <div class="sidebar-footer">
-        <button class="btn btn-accent btn-full hidden" id="sidebar-btn-export">
+        <button class="btn btn-white btn-full hidden" id="sidebar-btn-export">
           <i data-lucide="download"></i>
           <span>Baixar GTFS (.zip)</span>
         </button>
       </div>
+      <!-- Grafismo modular de triangulos (Manual de Marca PMI, pag. 21) -->
+      <svg class="pmi-triangles-pattern" viewBox="0 0 260 64" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <polygon points="0,64 43.3,64 0,32" fill="#1a378e" fill-opacity="0.55" />
+        <polygon points="43.3,64 86.6,64 43.3,32" fill="#ffffff" fill-opacity="0.08" />
+        <polygon points="43.3,32 86.6,32 86.6,64" fill="#1a378e" fill-opacity="0.45" />
+        <polygon points="86.6,64 130,64 130,32" fill="#1a378e" fill-opacity="0.65" />
+        <polygon points="130,64 173.3,64 130,32" fill="#ffffff" fill-opacity="0.10" />
+        <polygon points="173.3,64 216.6,64 216.6,32" fill="#1a378e" fill-opacity="0.50" />
+        <polygon points="216.6,64 260,64 216.6,32" fill="#ffffff" fill-opacity="0.07" />
+        <polygon points="216.6,32 260,32 260,64" fill="#1a378e" fill-opacity="0.70" />
+        <polygon points="0,32 43.3,32 0,0" fill="#ffffff" fill-opacity="0.05" />
+        <polygon points="173.3,32 216.6,32 216.6,0" fill="#1a378e" fill-opacity="0.35" />
+        <polygon points="216.6,32 260,32 260,0" fill="#ffffff" fill-opacity="0.09" />
+      </svg>
     </aside>
 
     <!-- ==================== ÁREA PRINCIPAL ==================== -->
@@ -582,7 +574,7 @@
       <section id="view-feed-config" class="view">
         <header class="view-header">
           <div>
-            <h1>Configurações e Feriados</h1>
+            <h1>Configurações do Feed</h1>
             <p class="subtitle">Gerencie vigência, operadoras, calendários regulares e exceções de feriados (calendar_dates.txt).</p>
           </div>
           <div class="header-actions">
