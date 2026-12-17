@@ -1,12 +1,11 @@
 /**
  * gtfs-engine.js
- * Leitura e geracao de GTFS (.zip), normalizacao de horarios,
- * duracao padrao, sugestao de retorno pelo outro sentido,
- * calendar_dates.txt e pre-verificacao detalhada de erros.
+ * Leitura e geracao de arquivos GTFS (.zip), ordenacao de horarios,
+ * suporte a calendar_dates.txt, calculo de passagem nos pontos e validacao.
  */
 
 const GtfsEngine = (() => {
-  // ==================== UTILITARIOS DE TEMPO ====================
+  // ==================== UTILITARIOS DE TEMPO E DISTANCIA ====================
 
   function timeToSeconds(str) {
     if (!str) return null;
@@ -103,8 +102,6 @@ const GtfsEngine = (() => {
     const up = String(labelOrId || '').toUpperCase();
     return up.includes('VOLTA') ? 1 : 0;
   }
-
-  // ==================== DISTANCIA E GEOMETRIA ====================
 
   function haversineMeters(lat1, lon1, lat2, lon2) {
     const R = 6371000;
@@ -401,9 +398,15 @@ const GtfsEngine = (() => {
 
     const stopsMap = new Map(feed.stops.map((s) => [String(s.stop_id), s]));
 
-    zip.file('agency.txt', toCsvText(['agency_id', 'agency_name', 'agency_url', 'agency_timezone', 'agency_lang'], feed.agency));
-    zip.file('calendar.txt', toCsvText(['service_id', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'start_date', 'end_date'], feed.calendar));
+    // 1. agency.txt
+    const agencyHeaders = ['agency_id', 'agency_name', 'agency_url', 'agency_timezone', 'agency_lang'];
+    zip.file('agency.txt', toCsvText(agencyHeaders, feed.agency));
 
+    // 2. calendar.txt
+    const calHeaders = ['service_id', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'start_date', 'end_date'];
+    zip.file('calendar.txt', toCsvText(calHeaders, feed.calendar));
+
+    // 3. calendar_dates.txt (quando houver excecoes/feriados cadastrados)
     const calDates = (feed.calendar_dates || [])
       .filter((cd) => cd.service_id && cd.date)
       .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.service_id).localeCompare(String(b.service_id)));
@@ -411,27 +414,24 @@ const GtfsEngine = (() => {
       zip.file('calendar_dates.txt', toCsvText(['service_id', 'date', 'exception_type'], calDates));
     }
 
-    zip.file('feed_info.txt', toCsvText(['feed_publisher_name', 'feed_publisher_url', 'feed_lang', 'feed_start_date', 'feed_end_date', 'feed_version', 'feed_contact_email', 'feed_contact_url'], [feed.feed_info]));
+    // 4. feed_info.txt
+    const fiHeaders = ['feed_publisher_name', 'feed_publisher_url', 'feed_lang', 'feed_start_date', 'feed_end_date', 'feed_version', 'feed_contact_email', 'feed_contact_url'];
+    zip.file('feed_info.txt', toCsvText(fiHeaders, [feed.feed_info]));
 
+    // 5. routes.txt
+    const routeHeaders = ['route_id', 'agency_id', 'route_short_name', 'route_long_name', 'route_type', 'route_color', 'route_text_color'];
     const cleanRoutes = feed.routes.map((r) => ({
-      route_id: r.route_id,
-      agency_id: r.agency_id,
-      route_short_name: r.route_short_name,
-      route_long_name: r.route_long_name,
-      route_type: r.route_type || '3',
+      ...r,
       route_color: String(r.route_color || '001a67').replace('#', ''),
       route_text_color: String(r.route_text_color || 'FFFFFF').replace('#', '')
     }));
-    zip.file('routes.txt', toCsvText(['route_id', 'agency_id', 'route_short_name', 'route_long_name', 'route_type', 'route_color', 'route_text_color'], cleanRoutes));
+    zip.file('routes.txt', toCsvText(routeHeaders, cleanRoutes));
 
-    const cleanStops = feed.stops.map((s) => ({
-      stop_id: s.stop_id,
-      stop_name: s.stop_name,
-      stop_lat: s.stop_lat,
-      stop_lon: s.stop_lon
-    }));
-    zip.file('stops.txt', toCsvText(['stop_id', 'stop_name', 'stop_lat', 'stop_lon'], cleanStops));
+    // 6. stops.txt
+    const stopHeaders = ['stop_id', 'stop_name', 'stop_lat', 'stop_lon'];
+    zip.file('stops.txt', toCsvText(stopHeaders, feed.stops));
 
+    // 7. trips.txt, stop_times.txt, shapes.txt
     const tripsOut = [];
     const stopTimesOut = [];
     const shapesOut = [];
@@ -518,7 +518,7 @@ const GtfsEngine = (() => {
     return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   }
 
-  // ==================== INDICE DE VIAGENS PARA O VISUALIZADOR ====================
+  // ==================== CALCULO DE VIAGENS PARA O VISUALIZADOR ====================
 
   function buildStopScheduleIndex(feed) {
     const stopsMap = new Map(feed.stops.map((s) => [String(s.stop_id), s]));
@@ -605,7 +605,7 @@ const GtfsEngine = (() => {
     return byStop;
   }
 
-  // ==================== PRE-VERIFICACAO DETALHADA DO FEED ====================
+  // ==================== VERIFICACAO DETALHADA DO FEED ====================
 
   function validateFeed(feed) {
     const items = [];
@@ -677,7 +677,7 @@ const GtfsEngine = (() => {
       seenCalDates.add(key);
     }
 
-    // 3. Linhas (routes.txt)
+    // 3. Linhas
     const routeIds = new Set();
     const routesMap = new Map();
     if (!feed.routes?.length) {
@@ -710,7 +710,7 @@ const GtfsEngine = (() => {
       );
     }
 
-    // 4. Pontos de Onibus (stops.txt) e duplicidade espacial (< 3 m)
+    // 4. Pontos de Onibus e duplicidade espacial (< 3m)
     const stopIds = new Set();
     const stopsMap = new Map();
     if (!feed.stops?.length) {
@@ -735,7 +735,6 @@ const GtfsEngine = (() => {
         }
       }
 
-      // Paradas fisicamente sobrepostas (< 3 m)
       const nearPairs = [];
       const stopsArr = feed.stops;
       for (let i = 0; i < stopsArr.length; i++) {
@@ -759,7 +758,7 @@ const GtfsEngine = (() => {
       }
     }
 
-    // 5. Variacoes, shapes, paradas, duplicidades de horario e velocidade media
+    // 5. Variacoes, shapes, paradas, duplicidades de horario e velocidade
     const usedStops = new Set();
     const seenVarIds = new Set();
 
@@ -859,26 +858,11 @@ const GtfsEngine = (() => {
         if (distKm >= 0.3) {
           const speedKmh = distKm / (durSec / 3600);
           if (speedKmh > 120) {
-            add(
-              'error',
-              'Velocidade',
-              `Velocidade irreal (${speedKmh.toFixed(1)} km/h) em "${vLabel}"`,
-              `${svc} | ${row.departure} -> ${row.arrival} (${distKm.toFixed(2)} km em ${Math.round(durMin)} min).`
-            );
+            add('error', 'Velocidade', `Velocidade irreal (${speedKmh.toFixed(1)} km/h) em "${vLabel}"`, `${svc} | ${row.departure} -> ${row.arrival} (${distKm.toFixed(2)} km em ${Math.round(durMin)} min).`);
           } else if (speedKmh > 80) {
-            add(
-              'warn',
-              'Velocidade',
-              `Velocidade alta (${speedKmh.toFixed(1)} km/h) em "${vLabel}"`,
-              `${svc} | ${row.departure} -> ${row.arrival} (${distKm.toFixed(2)} km em ${Math.round(durMin)} min).`
-            );
+            add('warn', 'Velocidade', `Velocidade alta (${speedKmh.toFixed(1)} km/h) em "${vLabel}"`, `${svc} | ${row.departure} -> ${row.arrival} (${distKm.toFixed(2)} km em ${Math.round(durMin)} min).`);
           } else if (speedKmh < 5) {
-            add(
-              'warn',
-              'Velocidade',
-              `Velocidade muito baixa (${speedKmh.toFixed(1)} km/h) em "${vLabel}"`,
-              `${svc} | ${row.departure} -> ${row.arrival} (${distKm.toFixed(2)} km em ${Math.round(durMin)} min).`
-            );
+            add('warn', 'Velocidade', `Velocidade muito baixa (${speedKmh.toFixed(1)} km/h) em "${vLabel}"`, `${svc} | ${row.departure} -> ${row.arrival} (${distKm.toFixed(2)} km em ${Math.round(durMin)} min).`);
           }
         }
       }
@@ -895,7 +879,6 @@ const GtfsEngine = (() => {
       }
     }
 
-    // Pontos orfaos (listando ate 15)
     const unusedStops = (feed.stops || []).filter((s) => !usedStops.has(String(s.stop_id)));
     if (unusedStops.length > 0) {
       add(
@@ -907,7 +890,6 @@ const GtfsEngine = (() => {
       );
     }
 
-    // Ordenar: erros primeiro, depois avisos, depois ok
     const rank = { error: 0, warn: 1, ok: 2 };
     items.sort((a, b) => rank[a.level] - rank[b.level]);
 
@@ -928,7 +910,6 @@ const GtfsEngine = (() => {
     inferDirectionId,
     haversineMeters,
     polylineLengthMeters,
-    calcVariationDistanceMeters,
     cleanStopHeadsign,
     generateId,
     importGtfsZip,

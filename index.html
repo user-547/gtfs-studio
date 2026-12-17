@@ -5,12 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GTFS Studio | Prefeitura de Itajaí</title>
 
-  <!-- Leaflet, Leaflet-Geoman e MapLibre GL (Tiles Vetoriais) -->
+  <!-- Leaflet e Leaflet-Geoman -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css" />
-  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
 
-  <!-- Tipografia institucional -->
+  <!-- Tipografia institucional (Source Sans 3) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -84,21 +83,19 @@
           <span>Baixar GTFS (.zip)</span>
         </button>
       </div>
-
-      <!-- Malha triangular minimalista (Manual de Marca PMI) -->
-      <svg class="pmi-triangles-pattern" viewBox="0 0 260 56" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <polygon points="0,56 32.5,56 0,28" fill="#1a378e" fill-opacity="0.65" />
-        <polygon points="32.5,56 65,56 32.5,28" fill="#ffffff" fill-opacity="0.06" />
-        <polygon points="32.5,28 65,28 65,56" fill="#1a378e" fill-opacity="0.45" />
-        <polygon points="65,56 97.5,56 97.5,28" fill="#1a378e" fill-opacity="0.72" />
-        <polygon points="97.5,56 130,56 97.5,28" fill="#ffffff" fill-opacity="0.08" />
-        <polygon points="130,56 162.5,56 162.5,28" fill="#1a378e" fill-opacity="0.50" />
-        <polygon points="162.5,56 195,56 162.5,28" fill="#ffffff" fill-opacity="0.05" />
-        <polygon points="195,56 227.5,56 195,28" fill="#1a378e" fill-opacity="0.68" />
-        <polygon points="227.5,56 260,56 260,28" fill="#1a378e" fill-opacity="0.80" />
-        <polygon points="195,28 227.5,28 227.5,0" fill="#ffffff" fill-opacity="0.07" />
-        <polygon points="227.5,28 260,28 260,0" fill="#1a378e" fill-opacity="0.42" />
-        <polygon points="0,28 32.5,28 0,0" fill="#ffffff" fill-opacity="0.04" />
+      <!-- Grafismo modular de triangulos (Manual de Marca PMI, pag. 21) -->
+      <svg class="pmi-triangles-pattern" viewBox="0 0 260 64" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <polygon points="0,64 43.3,64 0,32" fill="#1a378e" fill-opacity="0.55" />
+        <polygon points="43.3,64 86.6,64 43.3,32" fill="#ffffff" fill-opacity="0.08" />
+        <polygon points="43.3,32 86.6,32 86.6,64" fill="#1a378e" fill-opacity="0.45" />
+        <polygon points="86.6,64 130,64 130,32" fill="#1a378e" fill-opacity="0.65" />
+        <polygon points="130,64 173.3,64 130,32" fill="#ffffff" fill-opacity="0.10" />
+        <polygon points="173.3,64 216.6,64 216.6,32" fill="#1a378e" fill-opacity="0.50" />
+        <polygon points="216.6,64 260,64 216.6,32" fill="#ffffff" fill-opacity="0.07" />
+        <polygon points="216.6,32 260,32 260,64" fill="#1a378e" fill-opacity="0.70" />
+        <polygon points="0,32 43.3,32 0,0" fill="#ffffff" fill-opacity="0.05" />
+        <polygon points="173.3,32 216.6,32 216.6,0" fill="#1a378e" fill-opacity="0.35" />
+        <polygon points="216.6,32 260,32 260,0" fill="#ffffff" fill-opacity="0.09" />
       </svg>
     </aside>
 
@@ -110,7 +107,7 @@
         <header class="view-header">
           <div>
             <h1>Meus Feeds</h1>
-            <p class="subtitle">Gerencie os feeds GTFS salvos ou adicione um novo arquivo (.zip).</p>
+            <p class="subtitle">Gerencie os feeds GTFS salvos no navegador ou adicione um novo arquivo GTFS (.zip).</p>
           </div>
           <div class="header-actions">
             <button class="btn btn-primary hidden" id="btn-add-feed-zip">
@@ -138,6 +135,7 @@
         </header>
 
         <div class="create-options-grid">
+          <!-- Card A: A partir de um feed existente -->
           <div class="card create-card">
             <div class="create-card-icon primary">
               <i data-lucide="copy-plus"></i>
@@ -167,6 +165,7 @@
             </form>
           </div>
 
+          <!-- Card B: Do Zero -->
           <div class="card create-card">
             <div class="create-card-icon neutral">
               <i data-lucide="file-plus-2"></i>
@@ -222,6 +221,7 @@
           </div>
 
           <div class="viewer-drawer">
+            <!-- Estado 1: Diretório / Busca de Pontos -->
             <div id="viewer-panel-home" class="viewer-drawer-body">
               <div class="pane-header">
                 <h3>Pontos de Ônibus</h3>
@@ -233,6 +233,7 @@
               <div id="viewer-stops-list" class="viewer-list"></div>
             </div>
 
+            <!-- Estado 2: Horários previstos no Ponto Selecionado -->
             <div id="viewer-panel-stop" class="viewer-drawer-body hidden">
               <div class="drawer-back-bar">
                 <button class="btn btn-xs btn-ghost" id="btn-viewer-back-stops">
@@ -258,6 +259,7 @@
               <div id="viewer-stop-trips-list" class="viewer-list"></div>
             </div>
 
+            <!-- Estado 3: Detalhe da Viagem Selecionada (Shape + Todas as Paradas) -->
             <div id="viewer-panel-trip" class="viewer-drawer-body hidden">
               <div class="drawer-back-bar">
                 <button class="btn btn-xs btn-ghost" id="btn-viewer-back-to-stop">
@@ -305,9 +307,6 @@
             </div>
             <div id="validation-summary-bar" class="val-summary-bar"></div>
             <div id="validation-report" class="validation-list"></div>
-            <p class="val-footnote">
-              Pré-verificação local (velocidade, duplicidades, shapes, paradas e calendários). Para validação oficial antes de publicar, envie o arquivo .zip gerado ao MobilityData GTFS Validator.
-            </p>
           </div>
 
           <div class="card">
@@ -323,6 +322,7 @@
       <!-- VIEW 5: LINHAS E VARIAÇÕES -->
       <section id="view-feed-routes" class="view view-fullheight">
         <div class="routes-workspace">
+          <!-- Coluna Esquerda: Lista de Linhas -->
           <div class="routes-list-pane">
             <div class="pane-header">
               <h2>Linhas</h2>
@@ -337,6 +337,7 @@
             <div id="routes-list" class="routes-list"></div>
           </div>
 
+          <!-- Coluna Direita: Detalhe da Linha + Variações + Editor GIS / Horários -->
           <div class="route-detail-pane">
             <div id="route-empty-state" class="empty-state">
               <i data-lucide="route"></i>
@@ -345,6 +346,7 @@
             </div>
 
             <div id="route-detail-content" class="route-detail-content hidden">
+              <!-- Cabeçalho da Linha -->
               <div class="route-top-bar">
                 <div class="route-identity">
                   <span id="detail-route-badge" class="route-badge lg">A1</span>
@@ -369,6 +371,7 @@
                 </div>
               </div>
 
+              <!-- Barra de Variações da Linha -->
               <div class="variations-bar">
                 <div class="variations-tabs" id="variations-tabs"></div>
                 <div class="variations-actions">
@@ -378,11 +381,13 @@
                 </div>
               </div>
 
+              <!-- Conteúdo da Variação Selecionada -->
               <div id="variation-empty-state" class="empty-state compact hidden">
                 <p>Esta linha ainda não possui variações. Clique em <strong>Nova Variação</strong> para começar.</p>
               </div>
 
               <div id="variation-editor" class="variation-editor hidden">
+                <!-- Sub-cabeçalho da Variação -->
                 <div class="variation-header-bar">
                   <div class="variation-mode-tabs">
                     <button class="subtab-btn active" data-vartab="gis">
@@ -411,7 +416,7 @@
                   </div>
                 </div>
 
-                <!-- SUB-ABA A: EDITOR GIS -->
+                <!-- SUB-ABA A: EDITOR GIS (MAPA + LISTA DE PARADAS) -->
                 <div id="vartab-gis" class="vartab-panel active">
                   <div class="gis-toolbar">
                     <div class="tool-group">
@@ -480,12 +485,12 @@
                       <thead>
                         <tr>
                           <th style="width: 48px;">#</th>
-                          <th style="width: 200px;">Calendário (service_id)</th>
+                          <th style="width: 210px;">Calendário (service_id)</th>
                           <th style="width: 150px;">Partida (HH:MM)</th>
                           <th style="width: 150px;">Chegada (HH:MM)</th>
-                          <th style="width: 110px;">Duração</th>
+                          <th style="width: 120px;">Duração</th>
                           <th>Prévia do trip_id</th>
-                          <th style="width: 100px; text-align:right;">Ações</th>
+                          <th style="width: 110px; text-align:right;">Ações</th>
                         </tr>
                       </thead>
                       <tbody id="tt-table-body"></tbody>
@@ -571,7 +576,7 @@
         </div>
       </section>
 
-      <!-- VIEW 7: CONFIGURAÇÕES DO FEED -->
+      <!-- VIEW 7: CONFIGURAÇÕES DO FEED E FERIADOS -->
       <section id="view-feed-config" class="view">
         <header class="view-header">
           <div>
@@ -586,6 +591,7 @@
         </header>
 
         <div class="config-stack">
+          <!-- Feed Info -->
           <div class="card">
             <h3><i data-lucide="file-text"></i> Informações do Feed (feed_info.txt)</h3>
             <div class="form-grid-3">
@@ -624,6 +630,7 @@
             </div>
           </div>
 
+          <!-- Agency -->
           <div class="card">
             <div class="card-header-row">
               <h3><i data-lucide="building-2"></i> Empresas Operadoras (agency.txt)</h3>
@@ -648,6 +655,7 @@
             </div>
           </div>
 
+          <!-- Calendar -->
           <div class="card">
             <div class="card-header-row">
               <h3><i data-lucide="calendar-days"></i> Calendários de Serviço (calendar.txt)</h3>
@@ -677,6 +685,7 @@
             </div>
           </div>
 
+          <!-- Calendar Dates (Feriados e Exceções) -->
           <div class="card">
             <div class="card-header-row">
               <div>
@@ -715,6 +724,7 @@
 
   <!-- ==================== MODAIS ==================== -->
   <div id="modal-backdrop" class="modal-backdrop hidden">
+    <!-- Modal: Criar / Editar / Renomear Linha (Largura ampla para não cortar cores) -->
     <div id="modal-route" class="modal modal-wide hidden">
       <div class="modal-header">
         <h3 id="modal-route-title">Editar Linha</h3>
@@ -766,6 +776,7 @@
       </form>
     </div>
 
+    <!-- Modal: Criar / Renomear Variação -->
     <div id="modal-variation" class="modal hidden">
       <div class="modal-header">
         <h3 id="modal-variation-title">Nova Variação</h3>
@@ -793,6 +804,7 @@
       </form>
     </div>
 
+    <!-- Modal: Trocar Grade em Feriado -->
     <div id="modal-holiday-swap" class="modal hidden">
       <div class="modal-header">
         <h3>Trocar Operação em Feriado</h3>
@@ -831,8 +843,6 @@
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js"></script>
-  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 
