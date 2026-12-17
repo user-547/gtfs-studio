@@ -22,7 +22,8 @@ const GtfsEngine = (() => {
 
   function normalizeTimeInput(raw) {
     if (raw === null || raw === undefined) return null;
-    const clean = String(raw).trim().replace(/[^\d:]/g, '');
+    const replaced = String(raw).trim().replace(/[.,;hH]/g, ':');
+    const clean = replaced.replace(/[^\d:]/g, '');
     if (!clean) return null;
 
     let h = 0;
@@ -33,20 +34,21 @@ const GtfsEngine = (() => {
       if (parts.length < 2) return null;
       const hs = parts[0];
       const ms = parts[1];
-      if (hs === '' || ms === '') return null;
+      if (!/^\d{1,2}$/.test(hs) || !/^\d{1,2}$/.test(ms)) return null;
       h = parseInt(hs, 10);
-      m = parseInt(ms.slice(0, 2), 10);
+      m = parseInt(ms, 10);
     } else {
-      const d = clean;
-      if (d.length === 1 || d.length === 2) {
-        h = parseInt(d, 10);
+      if (clean.length === 1 || clean.length === 2) {
+        h = parseInt(clean, 10);
         m = 0;
-      } else if (d.length === 3) {
-        h = parseInt(d.slice(0, 1), 10);
-        m = parseInt(d.slice(1, 3), 10);
-      } else if (d.length >= 4) {
-        h = parseInt(d.slice(0, 2), 10);
-        m = parseInt(d.slice(2, 4), 10);
+      } else if (clean.length === 3) {
+        h = parseInt(clean.slice(0, 1), 10);
+        m = parseInt(clean.slice(1, 3), 10);
+      } else if (clean.length === 4) {
+        h = parseInt(clean.slice(0, 2), 10);
+        m = parseInt(clean.slice(2, 4), 10);
+      } else {
+        return null;
       }
     }
 
@@ -79,13 +81,6 @@ const GtfsEngine = (() => {
     return Math.round((s2 - s1) / 60);
   }
 
-  function addMinutesToTime(dep, minutes) {
-    const s1 = timeToSeconds(dep);
-    const m = Number(minutes);
-    if (s1 === null || isNaN(m) || m <= 0) return null;
-    return secondsToHHMM(s1 + Math.round(m) * 60);
-  }
-
   function sortTimetable(timetable) {
     if (!Array.isArray(timetable)) return [];
     timetable.sort((a, b) => {
@@ -107,109 +102,6 @@ const GtfsEngine = (() => {
   function inferDirectionId(labelOrId) {
     const up = String(labelOrId || '').toUpperCase();
     return up.includes('VOLTA') ? 1 : 0;
-  }
-
-  function inferDefaultDuration(variation) {
-    if (variation && variation.default_duration && Number(variation.default_duration) > 0) {
-      return Math.round(Number(variation.default_duration));
-    }
-    const counts = new Map();
-    for (const r of (variation?.timetable || [])) {
-      const d = calcDurationMinutes(r.departure, r.arrival);
-      if (d !== null && d > 0 && d <= 360) {
-        counts.set(d, (counts.get(d) || 0) + 1);
-      }
-    }
-    if (!counts.size) return 20;
-    let bestDur = 20;
-    let bestCnt = -1;
-    for (const [dur, cnt] of counts.entries()) {
-      if (cnt > bestCnt) {
-        bestCnt = cnt;
-        bestDur = dur;
-      }
-    }
-    return bestDur;
-  }
-
-  function findOppositeVariation(feed, variation) {
-    if (!feed || !variation) return null;
-    const sameRoute = (feed.variations || []).filter(
-      (x) => x.route_id === variation.route_id && x.id !== variation.id
-    );
-    if (!sameRoute.length) return null;
-
-    if (variation.linked_origin_id === '__NONE__') return null;
-    if (variation.linked_origin_id) {
-      const explicit = sameRoute.find((x) => x.id === variation.linked_origin_id);
-      if (explicit) return explicit;
-    }
-
-    const nameUp = String(variation.name || variation.id || '').toUpperCase();
-    const isVolta = nameUp.includes('VOLTA');
-    const isIda = nameUp.includes('IDA');
-
-    // Tenta casar sufixo identico (ex: IDA-MANHA <-> VOLTA-MANHA)
-    if (isVolta) {
-      const expected = nameUp.replace('VOLTA', 'IDA');
-      const exact = sameRoute.find((x) => String(x.name || '').toUpperCase() === expected);
-      if (exact) return exact;
-      const anyIda = sameRoute.find((x) => String(x.name || '').toUpperCase() === 'IDA')
-        || sameRoute.find((x) => String(x.name || '').toUpperCase().includes('IDA'));
-      if (anyIda) return anyIda;
-    } else if (isIda) {
-      const expected = nameUp.replace('IDA', 'VOLTA');
-      const exact = sameRoute.find((x) => String(x.name || '').toUpperCase() === expected);
-      if (exact) return exact;
-      const anyVolta = sameRoute.find((x) => String(x.name || '').toUpperCase() === 'VOLTA')
-        || sameRoute.find((x) => String(x.name || '').toUpperCase().includes('VOLTA'));
-      if (anyVolta) return anyVolta;
-    }
-
-    const oppDir = (variation.direction_id ?? inferDirectionId(nameUp)) === 0 ? 1 : 0;
-    const byDir = sameRoute.find((x) => (x.direction_id ?? inferDirectionId(x.name || x.id)) === oppDir);
-    return byDir || sameRoute[0];
-  }
-
-  function suggestNextDepartureFromOpposite(currentVar, oppVar, serviceId) {
-    if (!oppVar || !Array.isArray(oppVar.timetable)) return null;
-    const oppArrivals = oppVar.timetable
-      .filter((r) => r.service_id === serviceId)
-      .map((r) => ({ arrSec: timeToSeconds(r.arrival), arrStr: r.arrival, depStr: r.departure }))
-      .filter((x) => x.arrSec !== null)
-      .sort((a, b) => a.arrSec - b.arrSec);
-
-    if (!oppArrivals.length) return null;
-
-    const currentDeps = (currentVar.timetable || [])
-      .filter((r) => r.service_id === serviceId)
-      .map((r) => timeToSeconds(r.departure))
-      .filter((s) => s !== null);
-
-    const usedIdx = new Set();
-    for (const item of oppArrivals) {
-      // Procura se ja existe uma partida no sentido atual proxima dessa chegada (-2 a +15 min)
-      let matched = -1;
-      for (let i = 0; i < currentDeps.length; i++) {
-        if (usedIdx.has(i)) continue;
-        const diffMin = (currentDeps[i] - item.arrSec) / 60;
-        if (diffMin >= -2 && diffMin <= 15) {
-          matched = i;
-          break;
-        }
-      }
-      if (matched >= 0) {
-        usedIdx.add(matched);
-      } else {
-        return {
-          departure: secondsToHHMM(item.arrSec),
-          sourceDep: item.depStr,
-          sourceArr: item.arrStr,
-          sourceVarId: oppVar.id
-        };
-      }
-    }
-    return null;
   }
 
   // ==================== DISTANCIA E GEOMETRIA ====================
@@ -420,10 +312,7 @@ const GtfsEngine = (() => {
     }
 
     const variations = Array.from(variationMap.values());
-    variations.forEach((v) => {
-      sortTimetable(v.timetable);
-      v.default_duration = inferDefaultDuration(v);
-    });
+    variations.forEach((v) => sortTimetable(v.timetable));
     variations.sort((a, b) => a.route_id.localeCompare(b.route_id) || a.id.localeCompare(b.id));
 
     const agency = agencyRows.length
@@ -1035,12 +924,8 @@ const GtfsEngine = (() => {
     secondsToGtfsTime,
     secondsToHHMM,
     calcDurationMinutes,
-    addMinutesToTime,
     sortTimetable,
     inferDirectionId,
-    inferDefaultDuration,
-    findOppositeVariation,
-    suggestNextDepartureFromOpposite,
     haversineMeters,
     polylineLengthMeters,
     calcVariationDistanceMeters,

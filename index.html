@@ -466,35 +466,12 @@
                   <div class="tt-toolbar">
                     <div class="tt-filter-tabs" id="tt-service-filters"></div>
                     <div class="tt-actions">
-                      <button class="btn btn-xs btn-ghost" id="btn-tt-sort-now" title="Ordenar horários por partida crescente">
-                        <i data-lucide="arrow-up-narrow-wide"></i> Ordenar
+                      <button class="btn btn-sm btn-secondary" id="btn-tt-sort-now" title="Ordenar horários por partida crescente">
+                        <i data-lucide="arrow-up-narrow-wide"></i> <span>Ordenar</span>
                       </button>
                       <button class="btn btn-sm btn-primary" id="btn-tt-add-row">
                         <i data-lucide="plus"></i> Adicionar Horário
                       </button>
-                    </div>
-                  </div>
-
-                  <div class="tt-helpers-bar">
-                    <div class="tt-helper-group">
-                      <label class="toggle-inline" title="Ao adicionar ou editar a partida, calcula automaticamente a chegada somando a duração padrão">
-                        <input type="checkbox" id="chk-tt-auto-dur" checked />
-                        <span>Duração padrão (min):</span>
-                      </label>
-                      <input type="number" id="inp-tt-default-dur" min="1" max="360" value="20" class="tt-dur-input" />
-                      <button type="button" class="btn btn-xs btn-secondary" id="btn-tt-apply-dur" title="Recalcular a chegada de todos os horários exibidos usando a duração padrão">
-                        Aplicar em todos
-                      </button>
-                    </div>
-
-                    <div class="tt-helper-divider"></div>
-
-                    <div class="tt-helper-group">
-                      <label class="toggle-inline" title="Ao clicar em Adicionar Horário, puxa a chegada da próxima viagem correspondente no outro sentido">
-                        <input type="checkbox" id="chk-tt-pull-opp" checked />
-                        <span>Puxar saída da chegada de:</span>
-                      </label>
-                      <select id="sel-tt-opp-var" class="tt-opp-select"></select>
                     </div>
                   </div>
 
@@ -503,9 +480,9 @@
                       <thead>
                         <tr>
                           <th style="width: 48px;">#</th>
-                          <th style="width: 190px;">Calendário (service_id)</th>
-                          <th style="width: 140px;">Partida (HH:MM)</th>
-                          <th style="width: 155px;">Chegada (HH:MM)</th>
+                          <th style="width: 200px;">Calendário (service_id)</th>
+                          <th style="width: 150px;">Partida (HH:MM)</th>
+                          <th style="width: 150px;">Chegada (HH:MM)</th>
                           <th style="width: 110px;">Duração</th>
                           <th>Prévia do trip_id</th>
                           <th style="width: 100px; text-align:right;">Ações</th>
