@@ -22,19 +22,6 @@ gtfs-studio/
 ```
 
 ---
-
-## Como rodar localmente (`localhost:8000`)
-
-1. Extraia o `gtfs-studio.zip`.
-2. Abra o terminal dentro da pasta `gtfs-studio` e execute:
-   ```bash
-   python -m http.server 8000
-   ```
-3. Acesse `http://localhost:8000` no navegador.
-4. Na tela **Meus Feeds**, clique em **Adicionar Feed (.zip)** para carregar o arquivo GTFS e iniciar as edições.
-
----
-
 ## Funcionalidades Principais
 
 - **Meus Feeds:** Gerencia os feeds GTFS salvos localmente a partir de arquivos `.zip`.
