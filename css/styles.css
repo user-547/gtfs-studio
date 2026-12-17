@@ -2016,3 +2016,59 @@ input:focus, select:focus {
 .leaflet-tile-pane .tile-light-gray {
   filter: grayscale(88%) brightness(1.06) contrast(0.92);
 }
+
+/* ==================== SALVAMENTO MANUAL (SIDEBAR) ==================== */
+.sidebar-save-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-bottom: 8px;
+}
+
+.btn-sidebar-save {
+  background: var(--pmi-blue);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  padding: 7px 8px;
+  font-size: 12.5px;
+}
+
+.btn-sidebar-save:hover:not(:disabled) {
+  background: #2748a8;
+}
+
+.btn-sidebar-save.has-unsaved {
+  background: #d97706;
+  border-color: #f59e0b;
+  color: #ffffff;
+}
+
+.btn-sidebar-save.has-unsaved:hover:not(:disabled) {
+  background: #b45309;
+}
+
+.btn-sidebar-outline {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  padding: 7px 8px;
+  font-size: 12.5px;
+}
+
+.btn-sidebar-outline:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dot-unsaved {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.active-feed-status.is-unsaved {
+  color: #fde68a;
+  font-weight: 600;
+}

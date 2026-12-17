@@ -1,12 +1,13 @@
 /**
  * storage.js
- * Persistencia local de feeds GTFS usando IndexedDB
+ * Persistencia local de feeds GTFS e rascunhos de recuperacao usando IndexedDB
  */
 
 const FeedStorage = (() => {
   const DB_NAME = 'GTFSStudioDB';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE_NAME = 'feeds';
+  const DRAFTS_STORE = 'drafts';
 
   function openDB() {
     return new Promise((resolve, reject) => {
@@ -15,6 +16,9 @@ const FeedStorage = (() => {
         const db = e.target.result;
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(DRAFTS_STORE)) {
+          db.createObjectStore(DRAFTS_STORE, { keyPath: 'feedId' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -69,8 +73,52 @@ const FeedStorage = (() => {
   async function deleteFeed(id) {
     const db = await openDB();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const stores = db.objectStoreNames.contains(DRAFTS_STORE)
+        ? [STORE_NAME, DRAFTS_STORE]
+        : [STORE_NAME];
+      const tx = db.transaction(stores, 'readwrite');
       tx.objectStore(STORE_NAME).delete(id);
+      if (db.objectStoreNames.contains(DRAFTS_STORE)) {
+        tx.objectStore(DRAFTS_STORE).delete(id);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function saveDraft(feedId, feedData) {
+    if (!feedId || !feedData) return null;
+    const record = {
+      feedId,
+      savedAt: new Date().toISOString(),
+      feed: JSON.parse(JSON.stringify(feedData))
+    };
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(DRAFTS_STORE, 'readwrite');
+      tx.objectStore(DRAFTS_STORE).put(record);
+      tx.oncomplete = () => resolve(record);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function getDraft(feedId) {
+    if (!feedId) return null;
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(DRAFTS_STORE, 'readonly');
+      const req = tx.objectStore(DRAFTS_STORE).get(feedId);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function deleteDraft(feedId) {
+    if (!feedId) return;
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(DRAFTS_STORE, 'readwrite');
+      tx.objectStore(DRAFTS_STORE).delete(feedId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -80,6 +128,9 @@ const FeedStorage = (() => {
     getAllFeeds,
     getFeed,
     saveFeed,
-    deleteFeed
+    deleteFeed,
+    saveDraft,
+    getDraft,
+    deleteDraft
   };
 })();

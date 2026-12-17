@@ -22,7 +22,9 @@ const App = (() => {
     selectedStopId: null,
     stopsAddMode: false,
     stopsDragMode: false,
-    saveTimer: null,
+    hasUnsavedChanges: false,
+    autoDraftTimer: null,
+    lastDraftAt: null,
     dragStopFromIdx: null,
     // Estado do Visualizador GTFS
     viewerFeed: null,
@@ -35,6 +37,7 @@ const App = (() => {
   };
 
   const MAX_UNDO_STEPS = 50;
+  const AUTO_DRAFT_INTERVAL_MS = 15 * 60 * 1000; // 15 minutos
 
   // ==================== HELPERS DE UI ====================
 
@@ -191,28 +194,135 @@ const App = (() => {
     showToast(prev.label ? `Desfeito: ${prev.label}` : 'Última alteração desfeita.', 'info');
   }
 
-  // ==================== SALVAMENTO LOCAL ====================
+  // ==================== SALVAMENTO MANUAL E RASCUNHO (15 MIN) ====================
 
-  function scheduleSave(immediate = false) {
-    if (!state.activeFeed) return;
+  function updateSaveIndicator() {
     const ind = $('save-status-indicator');
-    if (ind) ind.innerHTML = `<span class="dot-saved" style="background:#ee8c00"></span> Salvando...`;
-    clearTimeout(state.saveTimer);
-    const doSave = async () => {
-      try {
-        await FeedStorage.saveFeed(state.activeFeed);
-        const idx = state.feeds.findIndex((f) => f.id === state.activeFeed.id);
-        if (idx >= 0) state.feeds[idx] = state.activeFeed;
-        else state.feeds.unshift(state.activeFeed);
-        updateSidebarCounters();
-        if (ind) ind.innerHTML = `<span class="dot-saved"></span> Salvo localmente`;
-      } catch (err) {
-        console.error(err);
-        showToast('Erro ao salvar no navegador: ' + err.message, 'error');
+    const btnSave = $('sidebar-btn-save');
+    if (!state.activeFeed) return;
+
+    if (state.hasUnsavedChanges) {
+      let draftNote = '';
+      if (state.lastDraftAt) {
+        try {
+          const hhmm = new Date(state.lastDraftAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+          draftNote = ` • Rascunho ${hhmm}`;
+        } catch (_) {}
       }
-    };
-    if (immediate) doSave();
-    else state.saveTimer = setTimeout(doSave, 350);
+      if (ind) {
+        ind.classList.add('is-unsaved');
+        ind.innerHTML = `<span class="dot-unsaved"></span> Alterações não salvas${draftNote}`;
+      }
+      if (btnSave) {
+        btnSave.disabled = false;
+        btnSave.classList.add('has-unsaved');
+      }
+    } else {
+      if (ind) {
+        ind.classList.remove('is-unsaved');
+        ind.innerHTML = `<span class="dot-saved"></span> Salvo localmente`;
+      }
+      if (btnSave) {
+        btnSave.disabled = true;
+        btnSave.classList.remove('has-unsaved');
+      }
+    }
+  }
+
+  function scheduleSave() {
+    if (!state.activeFeed) return;
+    state.hasUnsavedChanges = true;
+    updateSidebarCounters();
+    updateSaveIndicator();
+  }
+
+  async function saveActiveFeed(silent = false) {
+    if (!state.activeFeed) return false;
+    flushActiveTimetableEdit();
+    try {
+      await FeedStorage.saveFeed(state.activeFeed);
+      await FeedStorage.deleteDraft(state.activeFeed.id);
+      const idx = state.feeds.findIndex((f) => f.id === state.activeFeed.id);
+      if (idx >= 0) state.feeds[idx] = JSON.parse(JSON.stringify(state.activeFeed));
+      else state.feeds.unshift(JSON.parse(JSON.stringify(state.activeFeed)));
+      state.hasUnsavedChanges = false;
+      state.lastDraftAt = null;
+      updateSidebarCounters();
+      updateSaveIndicator();
+      if (!silent) showToast(`Alterações salvas em "${state.activeFeed.name}".`, 'success');
+      return true;
+    } catch (err) {
+      console.error(err);
+      showToast('Erro ao salvar feed: ' + err.message, 'error');
+      return false;
+    }
+  }
+
+  function startAutoDraftTimer() {
+    if (state.autoDraftTimer) clearInterval(state.autoDraftTimer);
+    state.autoDraftTimer = setInterval(async () => {
+      if (!state.activeFeed || !state.hasUnsavedChanges) return;
+      try {
+        const rec = await FeedStorage.saveDraft(state.activeFeed.id, state.activeFeed);
+        if (rec) {
+          state.lastDraftAt = rec.savedAt;
+          updateSaveIndicator();
+        }
+      } catch (err) {
+        console.warn('Falha ao gravar rascunho automático:', err);
+      }
+    }, AUTO_DRAFT_INTERVAL_MS);
+  }
+
+  function openSaveAsModal() {
+    if (!state.activeFeed) return;
+    flushActiveTimetableEdit();
+    const todayTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    $('sa-name').value = `${state.activeFeed.name}_copia`;
+    $('sa-version').value = state.activeFeed.feed_info?.feed_version || todayTag;
+    $('sa-desc').value = state.activeFeed.description || '';
+    openModal('modal-save-as');
+    setTimeout(() => {
+      $('sa-name').focus();
+      $('sa-name').select();
+    }, 30);
+  }
+
+  async function handleSaveAsSubmit(e) {
+    e.preventDefault();
+    if (!state.activeFeed) return;
+    flushActiveTimetableEdit();
+
+    const newName = $('sa-name').value.trim();
+    const newVersion = $('sa-version').value.trim();
+    const newDesc = $('sa-desc').value.trim();
+    if (!newName) return;
+
+    const oldId = state.activeFeed.id;
+    const copy = JSON.parse(JSON.stringify(state.activeFeed));
+    copy.id = GtfsEngine.generateId('feed');
+    copy.name = newName;
+    copy.description = newDesc || copy.description || '';
+    copy.createdAt = new Date().toISOString();
+    if (newVersion && copy.feed_info) copy.feed_info.feed_version = newVersion;
+
+    try {
+      await FeedStorage.saveFeed(copy);
+      await FeedStorage.deleteDraft(oldId);
+      state.activeFeed = copy;
+      state.feeds = await FeedStorage.getAllFeeds();
+      state.hasUnsavedChanges = false;
+      state.lastDraftAt = null;
+      updateSidebarCounters();
+      updateSaveIndicator();
+      closeModals();
+      if (state.currentView === 'feed-overview') renderOverview();
+      if (state.currentView === 'my-feeds') renderMyFeeds();
+      showToast(`Salvo como novo feed "${copy.name}". O original permaneceu intacto.`, 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('Erro ao salvar como novo feed: ' + err.message, 'error');
+    }
   }
 
   // ==================== NAVEGACAO ====================
@@ -250,23 +360,70 @@ const App = (() => {
     $('badge-feeds-count').textContent = state.feeds.length;
     if (state.activeFeed) {
       $('active-feed-nav').classList.remove('hidden');
+      $('sidebar-save-actions').classList.remove('hidden');
       $('sidebar-btn-export').classList.remove('hidden');
       $('sidebar-active-feed-name').textContent = state.activeFeed.name;
       $('badge-routes-count').textContent = state.activeFeed.routes.length;
       $('badge-stops-count').textContent = state.activeFeed.stops.length;
     } else {
       $('active-feed-nav').classList.add('hidden');
+      $('sidebar-save-actions').classList.add('hidden');
       $('sidebar-btn-export').classList.add('hidden');
     }
   }
 
   async function openFeed(feedId, targetView = 'feed-routes') {
-    const feed = await FeedStorage.getFeed(feedId);
-    if (!feed) {
+    flushActiveTimetableEdit();
+
+    // Se ja estamos com este mesmo feed aberto, apenas navega para a tela pedida sem descartar edicoes
+    if (state.activeFeed && state.activeFeed.id === feedId) {
+      switchView(targetView);
+      return;
+    }
+
+    if (state.activeFeed && state.hasUnsavedChanges) {
+      const discard = confirm(
+        `Existem alterações não salvas em "${state.activeFeed.name}".
+
+Clique em OK para descartá-las e abrir o outro feed, ou em Cancelar para continuar editando e salvar antes.`
+      );
+      if (!discard) return;
+      await FeedStorage.deleteDraft(state.activeFeed.id);
+    }
+
+    const officialFeed = await FeedStorage.getFeed(feedId);
+    if (!officialFeed) {
       showToast('Feed não encontrado.', 'error');
       return;
     }
+
+    let feed = officialFeed;
+    let recoveredFromDraft = false;
+    let draftSavedAt = null;
+
+    try {
+      const draft = await FeedStorage.getDraft(feedId);
+      if (draft && draft.feed && new Date(draft.savedAt || 0) > new Date(officialFeed.updatedAt || 0)) {
+        const recover = confirm(
+          `Foi encontrado um rascunho automático de recuperação para "${officialFeed.name}" salvo em ${formatDateBR(draft.savedAt)}.
+
+Clique em OK para recuperar o rascunho ou em Cancelar para abrir a última versão salva manualmente.`
+        );
+        if (recover) {
+          feed = draft.feed;
+          recoveredFromDraft = true;
+          draftSavedAt = draft.savedAt;
+        } else {
+          await FeedStorage.deleteDraft(feedId);
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao verificar rascunho de recuperação:', err);
+    }
+
     state.activeFeed = feed;
+    state.hasUnsavedChanges = recoveredFromDraft;
+    state.lastDraftAt = draftSavedAt;
     state.undoStack = [];
     state.selectedRouteId = feed.routes[0]?.route_id || null;
     state.selectedVariationId = null;
@@ -277,8 +434,13 @@ const App = (() => {
       state.selectedVariationId = vars[0]?.id || null;
     }
     updateSidebarCounters();
+    updateSaveIndicator();
     updateUndoButtons();
     switchView(targetView);
+
+    if (recoveredFromDraft) {
+      showToast('Rascunho automático recuperado. Clique em "Salvar" na barra lateral para confirmar.', 'info');
+    }
   }
 
   // ==================== VIEW 1: MEUS FEEDS ====================
@@ -405,6 +567,8 @@ const App = (() => {
       await FeedStorage.deleteFeed(feed.id);
       if (state.activeFeed?.id === feed.id) {
         state.activeFeed = null;
+        state.hasUnsavedChanges = false;
+        state.lastDraftAt = null;
         state.undoStack = [];
         state.selectedRouteId = null;
         state.selectedVariationId = null;
@@ -1861,16 +2025,24 @@ const App = (() => {
     });
     f.calendar_dates = newCalDates;
 
-    scheduleSave(true);
-    renderConfigsView();
-    showToast('Configurações e feriados salvos.', 'success');
+    saveActiveFeed(true).then((ok) => {
+      renderConfigsView();
+      if (ok) showToast('Configurações e feriados salvos.', 'success');
+    });
   }
 
   // ==================== EVENT LISTENERS ====================
 
   function bindEvents() {
-    // Atalho global Ctrl+Z para Desfazer
+    // Atalhos globais: Ctrl+S (Salvar) e Ctrl+Z (Desfazer)
     document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (state.activeFeed) {
+          e.preventDefault();
+          saveActiveFeed();
+        }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         const tag = (e.target?.tagName || '').toLowerCase();
         if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -1880,6 +2052,18 @@ const App = (() => {
         }
       }
     });
+
+    // Aviso ao fechar ou recarregar a aba com alteracoes nao salvas
+    window.addEventListener('beforeunload', (e) => {
+      if (state.activeFeed && state.hasUnsavedChanges) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
+
+    $('sidebar-btn-save').addEventListener('click', () => saveActiveFeed());
+    $('sidebar-btn-save-as').addEventListener('click', openSaveAsModal);
+    $('form-modal-save-as').addEventListener('submit', handleSaveAsSubmit);
 
     $('btn-undo-action').addEventListener('click', performUndo);
     $('btn-undo-stops').addEventListener('click', performUndo);
@@ -2604,6 +2788,7 @@ const App = (() => {
 
   async function init() {
     bindEvents();
+    startAutoDraftTimer();
     state.feeds = await FeedStorage.getAllFeeds();
     updateSidebarCounters();
     renderMyFeeds();

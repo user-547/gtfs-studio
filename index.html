@@ -79,6 +79,16 @@
       </nav>
 
       <div class="sidebar-footer">
+        <div id="sidebar-save-actions" class="sidebar-save-row hidden">
+          <button class="btn btn-sidebar-save" id="sidebar-btn-save" disabled title="Salvar alterações no feed atual (Ctrl+S)">
+            <i data-lucide="save"></i>
+            <span>Salvar</span>
+          </button>
+          <button class="btn btn-sidebar-outline" id="sidebar-btn-save-as" title="Salvar como um novo feed mantendo o original intacto">
+            <i data-lucide="copy-plus"></i>
+            <span>Salvar como</span>
+          </button>
+        </div>
         <button class="btn btn-white btn-full hidden" id="sidebar-btn-export">
           <i data-lucide="download"></i>
           <span>Baixar GTFS (.zip)</span>
@@ -832,6 +842,37 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost modal-close">Cancelar</button>
           <button type="submit" class="btn btn-primary">Aplicar Exceção</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Modal: Salvar Como Novo Feed -->
+    <div id="modal-save-as" class="modal hidden">
+      <div class="modal-header">
+        <h3>Salvar Como Novo Feed</h3>
+        <button class="btn btn-xs btn-ghost modal-close"><i data-lucide="x"></i></button>
+      </div>
+      <form id="form-modal-save-as" class="modal-body form-stack">
+        <p class="muted" style="font-size:13px;">
+          Cria uma nova cópia em <strong>Meus Feeds</strong> com todas as alterações atuais, preservando o feed original na última versão salva.
+        </p>
+        <div class="form-group">
+          <label for="sa-name">Nome do Novo Feed</label>
+          <input type="text" id="sa-name" required placeholder="Ex: gtfs_itajai_revisado" />
+        </div>
+        <div class="form-group">
+          <label for="sa-version">Versão do Feed (feed_version)</label>
+          <input type="text" id="sa-version" placeholder="Ex: 20261217" />
+        </div>
+        <div class="form-group">
+          <label for="sa-desc">Observações</label>
+          <input type="text" id="sa-desc" placeholder="Ex: Ajuste de horários de verão" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost modal-close">Cancelar</button>
+          <button type="submit" class="btn btn-primary">
+            <i data-lucide="save"></i> Salvar Novo Feed
+          </button>
         </div>
       </form>
     </div>
