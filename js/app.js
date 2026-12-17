@@ -15,6 +15,9 @@ const App = (() => {
     gisMode: 'stops', // 'stops' | 'edit-shape' | 'draw-shape'
     showAllStops: true,
     ttFilterService: 'ALL',
+    ttRowBeforeEdit: null,
+    valFilter: 'ALL', // 'ALL' | 'error' | 'warn'
+    lastValidationItems: [],
     selectedStopId: null,
     stopsAddMode: false,
     stopsDragMode: false,
@@ -134,6 +137,21 @@ const App = (() => {
     updateUndoButtons();
   }
 
+  function pushUndoFromRawFeed(rawFeedJson, actionLabel = '') {
+    if (!rawFeedJson) return;
+    state.undoStack.push({
+      label: actionLabel,
+      feedJson: rawFeedJson,
+      selectedRouteId: state.selectedRouteId,
+      selectedVariationId: state.selectedVariationId,
+      selectedStopId: state.selectedStopId
+    });
+    if (state.undoStack.length > MAX_UNDO_STEPS) {
+      state.undoStack.shift();
+    }
+    updateUndoButtons();
+  }
+
   function performUndo() {
     if (!state.activeFeed || state.undoStack.length === 0) return;
     const prev = state.undoStack.pop();
@@ -177,7 +195,7 @@ const App = (() => {
   function scheduleSave(immediate = false) {
     if (!state.activeFeed) return;
     const ind = $('save-status-indicator');
-    if (ind) ind.innerHTML = `<span class="dot-saved" style="background:#ee8c00"></span> Salvando...`;
+    if (ind) ind.innerHTML = `<span class="dot-saved" style="background:#93c5fd"></span> Salvando...`;
     clearTimeout(state.saveTimer);
     const doSave = async () => {
       try {
@@ -262,24 +280,24 @@ const App = (() => {
     switchView(targetView);
   }
 
-  // ==================== VIEW 1: MEUS FEEDS ====================
+  // ==================== VIEW 1: MEUS FEEDS (SEM BOTOES DUPLICADOS) ====================
 
   function renderMyFeeds() {
     const grid = $('feeds-grid');
+    const headerZipBtn = $('btn-add-feed-zip');
+
     if (!state.feeds.length) {
+      headerZipBtn.classList.add('hidden');
       grid.innerHTML = `
         <div id="feeds-empty-dropzone" class="empty-feeds-box">
           <div class="empty-feeds-icon"><i data-lucide="file-archive"></i></div>
           <h3>Nenhum feed GTFS cadastrado</h3>
           <p class="muted" style="max-width:440px;">
-            Adicione um arquivo GTFS (.zip) existente para editar linhas, horários, paradas e feriados, ou crie um novo feed em branco.
+            Adicione um arquivo GTFS (.zip) existente ou arraste o arquivo para esta área. Para criar um projeto do zero, use <strong>Criar GTFS</strong> no menu lateral.
           </p>
-          <div class="header-actions" style="margin-top:6px;">
+          <div style="margin-top:8px;">
             <button type="button" class="btn btn-primary" id="btn-empty-import-zip">
               <i data-lucide="upload"></i> Adicionar Feed (.zip)
-            </button>
-            <button type="button" class="btn btn-secondary" data-goto="create-gtfs">
-              <i data-lucide="plus"></i> Criar do Zero
             </button>
           </div>
         </div>`;
@@ -301,6 +319,8 @@ const App = (() => {
       refreshIcons();
       return;
     }
+
+    headerZipBtn.classList.remove('hidden');
 
     grid.innerHTML = state.feeds.map((f) => {
       const isActive = state.activeFeed?.id === f.id;
@@ -411,7 +431,7 @@ const App = (() => {
       state.feeds = await FeedStorage.getAllFeeds();
       banner.classList.add('hidden');
       updateSidebarCounters();
-      showToast(`Feed "${feed.name}" adicionado com sucesso (${feed.routes.length} linhas).`, 'success');
+      showToast(`Feed "${feed.name}" adicionado (${feed.routes.length} linhas).`, 'success');
       await openFeed(feed.id, 'feed-routes');
     } catch (err) {
       banner.classList.add('hidden');
@@ -637,7 +657,6 @@ const App = (() => {
     $('viewer-sel-stop-coords').textContent = `${stop.stop_lat.toFixed(5)}, ${stop.stop_lon.toFixed(5)}`;
     $('viewer-map-hint').textContent = 'Selecione uma viagem na lista à direita para visualizar o traçado (shape) e todas as paradas.';
 
-    // Preencher filtros de calendario e linhas que passam neste ponto
     const entries = state.viewerScheduleIndex?.get(state.viewerSelectedStopId) || [];
     const services = Array.from(new Set(entries.map((e) => e.trip.service_id)));
     $('viewer-service-filter').innerHTML = [
@@ -750,7 +769,44 @@ const App = (() => {
     refreshIcons();
   }
 
-  // ==================== VIEW 4: VISAO GERAL E EXPORTAR ====================
+  // ==================== VIEW 4: VISAO GERAL E VERIFICACAO DETALHADA ====================
+
+  function renderValidationList() {
+    const items = state.lastValidationItems || [];
+    const errCount = items.filter((i) => i.level === 'error').length;
+    const warnCount = items.filter((i) => i.level === 'warn').length;
+
+    $('validation-summary-bar').innerHTML = `
+      <button class="val-filter-pill ${state.valFilter === 'ALL' ? 'active' : ''}" data-val-filter="ALL">Todos (${items.length})</button>
+      <button class="val-filter-pill err ${state.valFilter === 'error' ? 'active' : ''}" data-val-filter="error">Erros (${errCount})</button>
+      <button class="val-filter-pill warn ${state.valFilter === 'warn' ? 'active' : ''}" data-val-filter="warn">Avisos (${warnCount})</button>
+    `;
+
+    const filtered = items.filter((i) => state.valFilter === 'ALL' || i.level === state.valFilter);
+    if (!filtered.length) {
+      $('validation-report').innerHTML = `
+        <div class="val-item ok">
+          <i data-lucide="check-circle-2"></i>
+          <span>Nenhum item encontrado neste filtro.</span>
+        </div>`;
+      refreshIcons();
+      return;
+    }
+
+    $('validation-report').innerHTML = filtered.map((c) => `
+      <div class="val-item ${c.level}">
+        <i data-lucide="${c.level === 'ok' ? 'check-circle-2' : c.level === 'warn' ? 'alert-triangle' : 'x-circle'}"></i>
+        <div class="val-body">
+          <div class="val-top-row">
+            ${c.category ? `<span class="val-cat-tag">${escapeHtml(c.category)}</span>` : ''}
+            <strong>${escapeHtml(c.msg)}</strong>
+          </div>
+          ${c.detail ? `<div class="val-detail">${escapeHtml(c.detail)}</div>` : ''}
+        </div>
+      </div>
+    `).join('');
+    refreshIcons();
+  }
 
   function renderOverview() {
     const f = state.activeFeed;
@@ -770,13 +826,9 @@ const App = (() => {
       <div class="kpi-card"><div class="kpi-label">Extensão Total de Shapes</div><div class="kpi-value">${totalShapeKm.toFixed(1)} km</div></div>
     `;
 
-    const checks = GtfsEngine.validateFeed(f);
-    $('validation-report').innerHTML = checks.map((c) => `
-      <div class="val-item ${c.level}">
-        <i data-lucide="${c.level === 'ok' ? 'check-circle-2' : c.level === 'warn' ? 'alert-triangle' : 'x-circle'}"></i>
-        <span>${escapeHtml(c.msg)}</span>
-      </div>
-    `).join('');
+    state.lastValidationItems = GtfsEngine.validateFeed(f);
+    state.valFilter = 'ALL';
+    renderValidationList();
 
     const fi = f.feed_info || {};
     const ag = f.agency?.[0] || {};
@@ -867,6 +919,20 @@ const App = (() => {
     state.ttFilterService = 'ALL';
     renderRoutesList();
     renderRouteDetail(true);
+  }
+
+  function updateVariationBadgeCounts() {
+    const route = getSelectedRoute();
+    const v = getSelectedVariation();
+    if (!route) return;
+    const vars = state.activeFeed.variations.filter((x) => x.route_id === route.route_id);
+    const totalTrips = vars.reduce((a, x) => a + (x.timetable?.length || 0), 0);
+    $('detail-route-stats').textContent = `${vars.length} variação(ões) • ${totalTrips} viagens cadastradas`;
+    if (v) {
+      $('var-tt-count').textContent = v.timetable.length;
+      const tab = $('variations-tabs').querySelector(`.var-tab[data-var-id="${CSS.escape(v.id)}"] .var-tab-meta`);
+      if (tab) tab.textContent = `${v.stop_ids.length} pts • ${v.timetable.length} hor`;
+    }
   }
 
   function renderRouteDetail(fitMap = false) {
@@ -1047,12 +1113,75 @@ const App = (() => {
     if (exitDrawMode) renderVariationEditor(false);
   }
 
-  // ==================== TIMETABLE EDITAVEL ====================
+  // ==================== TIMETABLE (DIGITACAO LIVRE + DURACAO PADRAO + OUTRO SENTIDO) ====================
 
-  function renderTimetable() {
+  function syncTimetableHelperControls(v) {
+    if (!v) return;
+    if (!v.default_duration || Number(v.default_duration) <= 0) {
+      v.default_duration = GtfsEngine.inferDefaultDuration(v);
+    }
+    if (v.use_default_duration === undefined) {
+      v.use_default_duration = true;
+    }
+    if (v.pull_from_opposite === undefined) {
+      v.pull_from_opposite = true;
+    }
+
+    $('inp-tt-default-dur').value = v.default_duration;
+    $('chk-tt-auto-dur').checked = Boolean(v.use_default_duration);
+    $('chk-tt-pull-opp').checked = Boolean(v.pull_from_opposite);
+
+    const sameRouteOthers = state.activeFeed.variations.filter(
+      (x) => x.route_id === v.route_id && x.id !== v.id
+    );
+    const selOpp = $('sel-tt-opp-var');
+    if (!sameRouteOthers.length) {
+      selOpp.innerHTML = `<option value="__NONE__">Sem outro sentido</option>`;
+      selOpp.disabled = true;
+      $('chk-tt-pull-opp').disabled = true;
+    } else {
+      selOpp.disabled = false;
+      $('chk-tt-pull-opp').disabled = false;
+      const autoOpp = GtfsEngine.findOppositeVariation(state.activeFeed, v);
+      selOpp.innerHTML = [
+        ...sameRouteOthers.map((x) => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name || x.id)}</option>`),
+        `<option value="__NONE__">Não vincular</option>`
+      ].join('');
+      if (v.linked_origin_id === '__NONE__') {
+        selOpp.value = '__NONE__';
+      } else if (v.linked_origin_id && sameRouteOthers.some((x) => x.id === v.linked_origin_id)) {
+        selOpp.value = v.linked_origin_id;
+      } else if (autoOpp) {
+        selOpp.value = autoOpp.id;
+      }
+    }
+  }
+
+  function updateRowDomDerived(tr, v, row) {
+    const dur = GtfsEngine.calcDurationMinutes(row.departure, row.arrival);
+    const durCell = tr.querySelector('.tt-dur-cell');
+    if (durCell) durCell.textContent = dur !== null ? `${dur} min` : '-';
+    const timeTag = String(row.departure || '').replace(/:/g, '').slice(0, 4);
+    const previewCell = tr.querySelector('.tt-preview-cell');
+    if (previewCell) previewCell.textContent = `${v.id}_${row.service_id}_${timeTag}`;
+  }
+
+  function isTimetableOutOfOrder(tt) {
+    for (let i = 1; i < tt.length; i++) {
+      const a = GtfsEngine.timeToSeconds(tt[i - 1].departure);
+      const b = GtfsEngine.timeToSeconds(tt[i].departure);
+      const va = a === null ? Number.MAX_SAFE_INTEGER : a;
+      const vb = b === null ? Number.MAX_SAFE_INTEGER : b;
+      if (vb < va) return true;
+    }
+    return false;
+  }
+
+  function renderTimetable(focusRowObj = null) {
     const v = getSelectedVariation();
     if (!v) return;
 
+    syncTimetableHelperControls(v);
     GtfsEngine.sortTimetable(v.timetable);
 
     const services = state.activeFeed.calendar.map((c) => c.service_id);
@@ -1077,6 +1206,9 @@ const App = (() => {
       return;
     }
 
+    const useAuto = Boolean(v.use_default_duration);
+    const defaultDur = Number(v.default_duration) || 20;
+
     tbody.innerHTML = rowsIndexed.map(({ row, origIdx }, visualIdx) => {
       const dur = GtfsEngine.calcDurationMinutes(row.departure, row.arrival);
       const durLabel = dur !== null ? `${dur} min` : '-';
@@ -1086,21 +1218,63 @@ const App = (() => {
         `<option value="${escapeHtml(s)}" ${s === row.service_id ? 'selected' : ''}>${escapeHtml(s)}</option>`
       ).join('');
 
+      const depValid = GtfsEngine.timeToSeconds(row.departure) !== null;
+      const arrValid = GtfsEngine.timeToSeconds(row.arrival) !== null;
+      const isAutoRow = useAuto && !row.custom_arrival && dur === defaultDur;
+      const showResetBtn = useAuto && row.custom_arrival;
+
       return `
         <tr data-tt-idx="${origIdx}">
           <td class="muted">${visualIdx + 1}</td>
           <td><select class="tt-inp-svc">${svcOptions}</select></td>
-          <td><input type="time" class="tt-inp-dep" value="${escapeHtml(row.departure.slice(0, 5))}" /></td>
-          <td><input type="time" class="tt-inp-arr" value="${escapeHtml(row.arrival.slice(0, 5))}" /></td>
+          <td>
+            <input
+              type="text"
+              inputmode="numeric"
+              maxlength="5"
+              placeholder="06:00"
+              class="tt-time-input tt-inp-dep ${depValid ? '' : 'input-invalid'}"
+              value="${escapeHtml(String(row.departure || '').slice(0, 5))}"
+              autocomplete="off"
+            />
+          </td>
+          <td>
+            <div class="tt-arr-wrap">
+              <input
+                type="text"
+                inputmode="numeric"
+                maxlength="5"
+                placeholder="06:20"
+                class="tt-time-input tt-inp-arr ${isAutoRow ? 'is-auto' : ''} ${arrValid ? '' : 'input-invalid'}"
+                value="${escapeHtml(String(row.arrival || '').slice(0, 5))}"
+                autocomplete="off"
+                title="${isAutoRow ? `Calculada pela duração padrão (${defaultDur} min). Digite para ajustar manualmente.` : 'Chegada editável manualmente.'}"
+              />
+              ${showResetBtn ? `<button type="button" class="tt-reset-auto-btn" title="Voltar para duração padrão (${defaultDur} min)">↻</button>` : ''}
+            </div>
+          </td>
           <td><span class="code-pill tt-dur-cell">${durLabel}</span></td>
           <td><code class="tt-preview-cell">${escapeHtml(previewTripId)}</code></td>
           <td style="text-align:right;">
-            <button class="btn btn-xs btn-ghost tt-btn-dup" title="Duplicar linha">⧉</button>
-            <button class="btn btn-xs btn-danger-ghost tt-btn-del" title="Excluir horário">✕</button>
+            <button type="button" class="btn btn-xs btn-ghost tt-btn-dup" title="Duplicar linha">⧉</button>
+            <button type="button" class="btn btn-xs btn-danger-ghost tt-btn-del" title="Excluir horário">✕</button>
           </td>
         </tr>
       `;
     }).join('');
+
+    if (focusRowObj) {
+      const idx = v.timetable.indexOf(focusRowObj);
+      if (idx >= 0) {
+        const tr = tbody.querySelector(`tr[data-tt-idx="${idx}"]`);
+        const depInp = tr?.querySelector('.tt-inp-dep');
+        if (depInp) {
+          tr.scrollIntoView({ block: 'nearest' });
+          depInp.focus();
+          depInp.select();
+        }
+      }
+    }
   }
 
   // ==================== MODAIS ====================
@@ -1197,6 +1371,9 @@ const App = (() => {
             }
             updatedVars++;
           }
+          if (v.linked_origin_id && v.linked_origin_id.startsWith(origId + '-')) {
+            v.linked_origin_id = `${newId}-${v.linked_origin_id.slice(origId.length + 1)}`;
+          }
         });
         state.selectedRouteId = newId;
       }
@@ -1232,6 +1409,9 @@ const App = (() => {
         name: 'IDA',
         direction_id: 0,
         headsign: '',
+        default_duration: 20,
+        use_default_duration: true,
+        pull_from_opposite: true,
         stop_ids: [],
         shape: [],
         timetable: []
@@ -1291,6 +1471,9 @@ const App = (() => {
       v.name = name || newId;
       v.direction_id = dir;
       v.headsign = headsign;
+      f.variations.forEach((other) => {
+        if (other.linked_origin_id === origId) other.linked_origin_id = newId;
+      });
       state.selectedVariationId = newId;
       showToast('Variação atualizada.', 'success');
     } else {
@@ -1305,6 +1488,9 @@ const App = (() => {
         name: name || newId,
         direction_id: dir,
         headsign,
+        default_duration: 20,
+        use_default_duration: true,
+        pull_from_opposite: true,
         stop_ids: [],
         shape: [],
         timetable: []
@@ -1350,22 +1536,13 @@ const App = (() => {
     pushUndoSnapshot(`Exceção de feriado ${formatGtfsDateBR(gtfsDate)}`);
     if (!Array.isArray(f.calendar_dates)) f.calendar_dates = [];
 
-    // Remove duplicatas exatas na mesma data/servico antes de inserir
     f.calendar_dates = f.calendar_dates.filter(
       (cd) => !(cd.date === gtfsDate && (cd.service_id === removeSvc || (addSvc && cd.service_id === addSvc)))
     );
 
-    f.calendar_dates.push({
-      service_id: removeSvc,
-      date: gtfsDate,
-      exception_type: 2
-    });
+    f.calendar_dates.push({ service_id: removeSvc, date: gtfsDate, exception_type: 2 });
     if (addSvc) {
-      f.calendar_dates.push({
-        service_id: addSvc,
-        date: gtfsDate,
-        exception_type: 1
-      });
+      f.calendar_dates.push({ service_id: addSvc, date: gtfsDate, exception_type: 1 });
     }
 
     scheduleSave(true);
@@ -1461,12 +1638,7 @@ const App = (() => {
     });
     const newId = String(maxNum + 1);
     pushUndoSnapshot(`Criar ponto #${newId}`);
-    const newStop = {
-      stop_id: newId,
-      stop_name: `Ponto #${newId}`,
-      stop_lat: lat,
-      stop_lon: lon
-    };
+    const newStop = { stop_id: newId, stop_name: `Ponto #${newId}`, stop_lat: lat, stop_lon: lon };
     f.stops.push(newStop);
     state.stopsAddMode = false;
     MapEditor.setStopsAddMode(false);
@@ -1549,7 +1721,7 @@ const App = (() => {
     showToast(`Ponto #${sid} excluído.`, 'info');
   }
 
-  // ==================== VIEW 7: CONFIGURACOES E FERIADOS ====================
+  // ==================== VIEW 7: CONFIGURACOES DO FEED ====================
 
   function renderConfigsView() {
     const f = state.activeFeed;
@@ -1676,7 +1848,7 @@ const App = (() => {
 
     scheduleSave(true);
     renderConfigsView();
-    showToast('Configurações e feriados salvos.', 'success');
+    showToast('Configurações do feed salvas.', 'success');
   }
 
   // ==================== EVENT LISTENERS ====================
@@ -1711,7 +1883,25 @@ const App = (() => {
     $('btn-overview-export-zip').addEventListener('click', () => exportFeedAsZip(state.activeFeed));
     $('btn-revalidate').addEventListener('click', renderOverview);
 
-    // Meus Feeds actions & Adicionar Feed (.zip)
+    $('validation-summary-bar').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-val-filter]');
+      if (!btn) return;
+      state.valFilter = btn.dataset.valFilter;
+      renderValidationList();
+    });
+
+    $('btn-copy-validation').addEventListener('click', async () => {
+      const items = state.lastValidationItems || [];
+      const text = items.map((i) => `[${i.level.toUpperCase()}][${i.category || 'Geral'}] ${i.msg}${i.detail ? ' | ' + i.detail : ''}`).join('\n');
+      try {
+        await navigator.clipboard.writeText(text || 'Sem itens.');
+        showToast('Relatório copiado para a área de transferência.', 'success');
+      } catch {
+        showToast('Não foi possível copiar automaticamente.', 'error');
+      }
+    });
+
+    // Meus Feeds actions
     $('feeds-grid').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-feed-action]');
       if (!btn) return;
@@ -1797,11 +1987,8 @@ const App = (() => {
       if (row) handleViewerSelectTrip(row.dataset.viewerTrip);
     });
     $('btn-viewer-back-to-stop').addEventListener('click', () => {
-      if (state.viewerSelectedStopId) {
-        handleViewerSelectStop(state.viewerSelectedStopId);
-      } else {
-        renderViewerHome();
-      }
+      if (state.viewerSelectedStopId) handleViewerSelectStop(state.viewerSelectedStopId);
+      else renderViewerHome();
     });
     $('viewer-trip-stops-list').addEventListener('click', (e) => {
       const row = e.target.closest('[data-viewer-focus-stop]');
@@ -1889,7 +2076,7 @@ const App = (() => {
       showToast('Variação excluída.', 'info');
     });
 
-    // Sub-abas da Variacao (GIS vs Timetable)
+    // Sub-abas da Variacao
     document.querySelectorAll('.subtab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.activeVarTab = btn.dataset.vartab;
@@ -1919,14 +2106,12 @@ const App = (() => {
       state.gisMode = 'stops';
       renderVariationEditor(false);
     });
-
     $('tool-mode-shape').addEventListener('click', () => {
       const v = getSelectedVariation();
       if (!v) return;
       state.gisMode = variationHasShape(v) ? 'edit-shape' : 'draw-shape';
       renderVariationEditor(false);
     });
-
     $('btn-delete-shape').addEventListener('click', () => {
       const v = getSelectedVariation();
       if (!v || !variationHasShape(v)) return;
@@ -1938,15 +2123,13 @@ const App = (() => {
       renderVariationEditor(false);
       showToast('Shape excluído. Clique em "Desenhar Shape" para traçar um novo.', 'info');
     });
-
     $('chk-show-all-stops').addEventListener('change', (e) => {
       state.showAllStops = e.target.checked;
       renderVariationEditor(false);
     });
 
-    // Sequencia de paradas: Drag & Drop + Remover + Focar no mapa
+    // Drag & Drop paradas
     const seqListEl = $('var-stops-list');
-
     seqListEl.addEventListener('dragstart', (e) => {
       const item = e.target.closest('.seq-item[data-seq-idx]');
       if (!item) return;
@@ -1955,50 +2138,35 @@ const App = (() => {
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', String(state.dragStopFromIdx));
     });
-
     seqListEl.addEventListener('dragover', (e) => {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       const item = e.target.closest('.seq-item[data-seq-idx]');
-      seqListEl.querySelectorAll('.seq-item').forEach((el) => {
-        el.classList.remove('drag-over-top', 'drag-over-bottom');
-      });
+      seqListEl.querySelectorAll('.seq-item').forEach((el) => el.classList.remove('drag-over-top', 'drag-over-bottom'));
       if (!item) return;
       const rect = item.getBoundingClientRect();
-      const isTop = e.clientY < rect.top + rect.height / 2;
-      item.classList.add(isTop ? 'drag-over-top' : 'drag-over-bottom');
+      item.classList.add(e.clientY < rect.top + rect.height / 2 ? 'drag-over-top' : 'drag-over-bottom');
     });
-
     seqListEl.addEventListener('dragleave', (e) => {
       const item = e.target.closest('.seq-item[data-seq-idx]');
       if (item) item.classList.remove('drag-over-top', 'drag-over-bottom');
     });
-
     seqListEl.addEventListener('dragend', () => {
       state.dragStopFromIdx = null;
-      seqListEl.querySelectorAll('.seq-item').forEach((el) => {
-        el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
-      });
+      seqListEl.querySelectorAll('.seq-item').forEach((el) => el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom'));
     });
-
     seqListEl.addEventListener('drop', (e) => {
       e.preventDefault();
       const v = getSelectedVariation();
       const targetItem = e.target.closest('.seq-item[data-seq-idx]');
       const fromIdx = state.dragStopFromIdx;
-      seqListEl.querySelectorAll('.seq-item').forEach((el) => {
-        el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
-      });
+      seqListEl.querySelectorAll('.seq-item').forEach((el) => el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom'));
       if (!v || fromIdx === null || !targetItem) return;
-
       const toIdxRaw = parseInt(targetItem.dataset.seqIdx, 10);
       const rect = targetItem.getBoundingClientRect();
-      const insertAfter = e.clientY >= rect.top + rect.height / 2;
-      let insertIdx = insertAfter ? toIdxRaw + 1 : toIdxRaw;
+      let insertIdx = e.clientY >= rect.top + rect.height / 2 ? toIdxRaw + 1 : toIdxRaw;
       if (fromIdx < insertIdx) insertIdx -= 1;
-
       if (insertIdx === fromIdx || insertIdx < 0 || insertIdx >= v.stop_ids.length) return;
-
       pushUndoSnapshot('Reordenar paradas');
       const [moved] = v.stop_ids.splice(fromIdx, 1);
       v.stop_ids.splice(insertIdx, 0, moved);
@@ -2006,7 +2174,6 @@ const App = (() => {
       scheduleSave();
       renderRouteDetail(false);
     });
-
     seqListEl.addEventListener('click', (e) => {
       const v = getSelectedVariation();
       if (!v) return;
@@ -2026,7 +2193,6 @@ const App = (() => {
         if (stop) MapEditor.focusVariationPoint(stop.stop_lat, stop.stop_lon);
       }
     });
-
     $('btn-reverse-stops').addEventListener('click', () => {
       const v = getSelectedVariation();
       if (!v?.stop_ids.length) return;
@@ -2036,7 +2202,6 @@ const App = (() => {
       renderRouteDetail(false);
       showToast('Ordem das paradas invertida.', 'success');
     });
-
     $('btn-clear-stops').addEventListener('click', () => {
       const v = getSelectedVariation();
       if (!v?.stop_ids.length) return;
@@ -2047,7 +2212,8 @@ const App = (() => {
       renderRouteDetail(false);
     });
 
-    // Timetable events
+    // ==================== TIMETABLE HELPERS & DIGITACAO LIVRE ====================
+
     $('tt-service-filters').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-tt-svc]');
       if (!btn) return;
@@ -2055,29 +2221,260 @@ const App = (() => {
       renderTimetable();
     });
 
+    $('chk-tt-auto-dur').addEventListener('change', (e) => {
+      const v = getSelectedVariation();
+      if (!v) return;
+      v.use_default_duration = e.target.checked;
+      scheduleSave();
+      renderTimetable();
+    });
+
+    $('inp-tt-default-dur').addEventListener('change', (e) => {
+      const v = getSelectedVariation();
+      if (!v) return;
+      const val = Math.max(1, Math.min(360, parseInt(e.target.value, 10) || 20));
+      e.target.value = val;
+      v.default_duration = val;
+      scheduleSave();
+    });
+
+    $('btn-tt-apply-dur').addEventListener('click', () => {
+      const v = getSelectedVariation();
+      if (!v || !v.timetable.length) return;
+      const dur = Math.max(1, Math.min(360, parseInt($('inp-tt-default-dur').value, 10) || 20));
+      v.default_duration = dur;
+      const scopeLabel = state.ttFilterService === 'ALL' ? 'todos os horários desta variação' : `os horários de "${state.ttFilterService}"`;
+      if (!confirm(`Recalcular a chegada de ${scopeLabel} somando ${dur} min ao horário de partida?`)) return;
+
+      pushUndoSnapshot(`Aplicar duração padrão (${dur} min)`);
+      let changed = 0;
+      v.timetable.forEach((row) => {
+        if (state.ttFilterService !== 'ALL' && row.service_id !== state.ttFilterService) return;
+        const newArr = GtfsEngine.addMinutesToTime(row.departure, dur);
+        if (newArr) {
+          row.arrival = newArr;
+          delete row.custom_arrival;
+          changed++;
+        }
+      });
+      scheduleSave(true);
+      renderTimetable();
+      showToast(`${changed} horário(s) atualizados com ${dur} min de duração.`, 'success');
+    });
+
+    $('chk-tt-pull-opp').addEventListener('change', (e) => {
+      const v = getSelectedVariation();
+      if (!v) return;
+      v.pull_from_opposite = e.target.checked;
+      scheduleSave();
+    });
+
+    $('sel-tt-opp-var').addEventListener('change', (e) => {
+      const v = getSelectedVariation();
+      if (!v) return;
+      v.linked_origin_id = e.target.value;
+      scheduleSave();
+    });
+
+    $('btn-tt-sort-now').addEventListener('click', () => {
+      renderTimetable();
+      showToast('Horários ordenados por saída.', 'info');
+    });
+
     $('btn-tt-add-row').addEventListener('click', () => {
       const v = getSelectedVariation();
       if (!v) return;
-      pushUndoSnapshot('Adicionar horário');
+
       const defaultSvc = state.ttFilterService !== 'ALL'
         ? state.ttFilterService
         : (state.activeFeed.calendar[0]?.service_id || 'dias_uteis');
+
+      const defaultDur = Math.max(1, parseInt($('inp-tt-default-dur').value, 10) || GtfsEngine.inferDefaultDuration(v));
+      v.default_duration = defaultDur;
+      const useAuto = Boolean(v.use_default_duration !== false);
+
+      let dep = '06:00';
+      let pulledInfo = null;
+
+      // 1. Tentar puxar a chegada da proxima viagem no outro sentido
+      if (v.pull_from_opposite !== false) {
+        const oppVar = GtfsEngine.findOppositeVariation(state.activeFeed, v);
+        if (oppVar) {
+          const suggestion = GtfsEngine.suggestNextDepartureFromOpposite(v, oppVar, defaultSvc);
+          if (suggestion) {
+            dep = suggestion.departure;
+            pulledInfo = suggestion;
+          }
+        }
+      }
+
+      // 2. Fallback: ultima partida do mesmo servico + 30 min
       const svcRows = v.timetable.filter((r) => r.service_id === defaultSvc);
       const last = svcRows.length ? svcRows[svcRows.length - 1] : v.timetable[v.timetable.length - 1];
-      let dep = '06:00', arr = '06:40';
-      if (last) {
-        const dur = GtfsEngine.calcDurationMinutes(last.departure, last.arrival) || 40;
-        const nextStart = (GtfsEngine.timeToSeconds(last.departure) || 21600) + 1800;
+      if (!pulledInfo && last) {
+        const nextStart = (GtfsEngine.timeToSeconds(last.departure) ?? 21600) + 1800;
         dep = GtfsEngine.secondsToHHMM(nextStart);
-        arr = GtfsEngine.secondsToHHMM(nextStart + dur * 60);
       }
-      v.timetable.push({ service_id: defaultSvc, departure: dep, arrival: arr });
+
+      const arrDur = useAuto ? defaultDur : (last ? (GtfsEngine.calcDurationMinutes(last.departure, last.arrival) || defaultDur) : defaultDur);
+      const arr = GtfsEngine.addMinutesToTime(dep, arrDur) || dep;
+
+      pushUndoSnapshot('Adicionar horário');
+      const newRow = { service_id: defaultSvc, departure: dep, arrival: arr };
+      v.timetable.push(newRow);
       GtfsEngine.sortTimetable(v.timetable);
       scheduleSave();
-      renderRouteDetail(false);
+      updateVariationBadgeCounts();
+      renderTimetable(newRow);
+
+      if (pulledInfo) {
+        showToast(`Partida ${dep} puxada de ${pulledInfo.sourceVarId} (chegada ${pulledInfo.sourceArr}).`, 'success');
+      }
     });
 
-    $('tt-table-body').addEventListener('change', (e) => {
+    // Digitacao fluida na tabela (NUNCA re-renderiza enquanto voce esta digitando!)
+    const ttBody = $('tt-table-body');
+
+    ttBody.addEventListener('focusin', (e) => {
+      const tr = e.target.closest('tr[data-tt-idx]');
+      const v = getSelectedVariation();
+      if (!tr || !v) return;
+      const idx = parseInt(tr.dataset.ttIdx, 10);
+      if (!state.ttRowBeforeEdit || state.ttRowBeforeEdit.origIdx !== idx) {
+        state.ttRowBeforeEdit = {
+          origIdx: idx,
+          rawFeed: JSON.stringify(state.activeFeed),
+          rawRow: JSON.stringify(v.timetable[idx])
+        };
+      }
+    });
+
+    ttBody.addEventListener('input', (e) => {
+      const input = e.target;
+      const tr = input.closest('tr[data-tt-idx]');
+      const v = getSelectedVariation();
+      if (!tr || !v) return;
+      const idx = parseInt(tr.dataset.ttIdx, 10);
+      const row = v.timetable[idx];
+      if (!row) return;
+
+      if (!input.classList.contains('tt-inp-dep') && !input.classList.contains('tt-inp-arr')) return;
+
+      // Permite digitar apenas digitos e ":" sem travar ou pular cursor
+      let cleaned = input.value.replace(/[^\d:]/g, '');
+      if (e.inputType !== 'deleteContentBackward' && !cleaned.includes(':') && cleaned.length === 4) {
+        cleaned = `${cleaned.slice(0, 2)}:${cleaned.slice(2, 4)}`;
+      }
+      if (input.value !== cleaned) {
+        input.value = cleaned;
+      }
+
+      const norm = GtfsEngine.normalizeTimeInput(cleaned);
+      input.classList.toggle('input-invalid', cleaned.length > 0 && !norm);
+
+      if (input.classList.contains('tt-inp-dep')) {
+        row.departure = norm || cleaned;
+        // Se duracao padrao estiver ativa e esta chegada nao foi editada manualmente, recalcula na hora
+        const isComplete = cleaned.length === 5 || (cleaned.length === 4 && !cleaned.includes(':'));
+        if (v.use_default_duration !== false && !row.custom_arrival && norm && isComplete) {
+          const newArr = GtfsEngine.addMinutesToTime(norm, v.default_duration || 20);
+          if (newArr) {
+            row.arrival = newArr;
+            const arrInp = tr.querySelector('.tt-inp-arr');
+            if (arrInp) {
+              arrInp.value = newArr;
+              arrInp.classList.add('is-auto');
+              arrInp.classList.remove('input-invalid');
+            }
+          }
+        }
+      } else {
+        row.arrival = norm || cleaned;
+        row.custom_arrival = true;
+        input.classList.remove('is-auto');
+      }
+
+      updateRowDomDerived(tr, v, row);
+    });
+
+    ttBody.addEventListener('change', (e) => {
+      if (!e.target.classList.contains('tt-inp-svc')) return;
+      const tr = e.target.closest('tr[data-tt-idx]');
+      const v = getSelectedVariation();
+      if (!tr || !v) return;
+      const idx = parseInt(tr.dataset.ttIdx, 10);
+      const row = v.timetable[idx];
+      if (!row) return;
+      row.service_id = e.target.value;
+      updateRowDomDerived(tr, v, row);
+      scheduleSave();
+    });
+
+    ttBody.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.classList.contains('tt-time-input')) {
+        e.preventDefault();
+        e.target.blur();
+      }
+    });
+
+    ttBody.addEventListener('focusout', (e) => {
+      const input = e.target;
+      const tr = input.closest('tr[data-tt-idx]');
+      const v = getSelectedVariation();
+      if (!tr || !v) return;
+      const idx = parseInt(tr.dataset.ttIdx, 10);
+      const row = v.timetable[idx];
+      if (!row) return;
+
+      // Ao sair de um campo de horario, normaliza "620" -> "06:20", "20" -> "20:00"
+      if (input.classList.contains('tt-inp-dep') || input.classList.contains('tt-inp-arr')) {
+        const norm = GtfsEngine.normalizeTimeInput(input.value);
+        if (norm) {
+          input.value = norm;
+          input.classList.remove('input-invalid');
+          if (input.classList.contains('tt-inp-dep')) {
+            row.departure = norm;
+            if (v.use_default_duration !== false && !row.custom_arrival) {
+              const newArr = GtfsEngine.addMinutesToTime(norm, v.default_duration || 20);
+              if (newArr) {
+                row.arrival = newArr;
+                const arrInp = tr.querySelector('.tt-inp-arr');
+                if (arrInp) {
+                  arrInp.value = newArr;
+                  arrInp.classList.add('is-auto');
+                  arrInp.classList.remove('input-invalid');
+                }
+              }
+            }
+          } else {
+            row.arrival = norm;
+          }
+          updateRowDomDerived(tr, v, row);
+        } else {
+          input.classList.add('input-invalid');
+        }
+      }
+
+      // So salva/ordena/re-renderiza quando o foco sair INTEIRAMENTE da linha <tr>
+      setTimeout(() => {
+        if (tr.contains(document.activeElement)) return;
+
+        if (state.ttRowBeforeEdit && state.ttRowBeforeEdit.origIdx === idx) {
+          if (state.ttRowBeforeEdit.rawRow !== JSON.stringify(row)) {
+            pushUndoFromRawFeed(state.ttRowBeforeEdit.rawFeed, 'Editar horário');
+            scheduleSave();
+          }
+          state.ttRowBeforeEdit = null;
+        }
+
+        if (isTimetableOutOfOrder(v.timetable)) {
+          renderTimetable();
+        }
+        updateVariationBadgeCounts();
+      }, 10);
+    });
+
+    ttBody.addEventListener('click', (e) => {
       const tr = e.target.closest('tr[data-tt-idx]');
       const v = getSelectedVariation();
       if (!tr || !v) return;
@@ -2085,32 +2482,29 @@ const App = (() => {
       const row = v.timetable[idx];
       if (!row) return;
 
-      pushUndoSnapshot('Alterar horário');
-      row.service_id = tr.querySelector('.tt-inp-svc').value;
-      row.departure = tr.querySelector('.tt-inp-dep').value;
-      row.arrival = tr.querySelector('.tt-inp-arr').value;
-
-      GtfsEngine.sortTimetable(v.timetable);
-      scheduleSave();
-      renderTimetable();
-    });
-
-    $('tt-table-body').addEventListener('click', (e) => {
-      const tr = e.target.closest('tr[data-tt-idx]');
-      const v = getSelectedVariation();
-      if (!tr || !v) return;
-      const idx = parseInt(tr.dataset.ttIdx, 10);
-      if (e.target.closest('.tt-btn-del')) {
+      if (e.target.closest('.tt-reset-auto-btn')) {
+        pushUndoSnapshot('Restaurar duração padrão');
+        const newArr = GtfsEngine.addMinutesToTime(row.departure, v.default_duration || 20);
+        if (newArr) {
+          row.arrival = newArr;
+          delete row.custom_arrival;
+          scheduleSave();
+          renderTimetable();
+        }
+      } else if (e.target.closest('.tt-btn-del')) {
         pushUndoSnapshot('Excluir horário');
         v.timetable.splice(idx, 1);
         scheduleSave();
-        renderRouteDetail(false);
+        updateVariationBadgeCounts();
+        renderTimetable();
       } else if (e.target.closest('.tt-btn-dup')) {
         pushUndoSnapshot('Duplicar horário');
-        v.timetable.splice(idx + 1, 0, { ...v.timetable[idx] });
+        const copy = { ...row };
+        v.timetable.splice(idx + 1, 0, copy);
         GtfsEngine.sortTimetable(v.timetable);
         scheduleSave();
-        renderRouteDetail(false);
+        updateVariationBadgeCounts();
+        renderTimetable(copy);
       }
     });
 
@@ -2174,7 +2568,7 @@ const App = (() => {
     $('form-edit-stop').addEventListener('submit', handleSaveStopInspector);
     $('btn-delete-stop').addEventListener('click', handleDeleteStop);
 
-    // Configs & Calendar Dates View
+    // Configs View
     $('btn-save-all-configs').addEventListener('click', saveAllConfigsFromDom);
     $('btn-add-agency').addEventListener('click', () => {
       pushUndoSnapshot('Adicionar operadora');
@@ -2203,11 +2597,7 @@ const App = (() => {
       if (!Array.isArray(state.activeFeed.calendar_dates)) state.activeFeed.calendar_dates = [];
       const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       const defaultSvc = state.activeFeed.calendar[0]?.service_id || 'dias_uteis';
-      state.activeFeed.calendar_dates.push({
-        service_id: defaultSvc,
-        date: today,
-        exception_type: 2
-      });
+      state.activeFeed.calendar_dates.push({ service_id: defaultSvc, date: today, exception_type: 2 });
       renderConfigsView();
     });
     $('btn-holiday-swap').addEventListener('click', openHolidaySwapModal);

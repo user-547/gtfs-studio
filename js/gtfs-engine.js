@@ -1,21 +1,59 @@
 /**
  * gtfs-engine.js
- * Leitura e geracao de arquivos GTFS (.zip), ordenacao de horarios,
- * suporte a calendar_dates.txt, calculo de passagem nos pontos e validacao.
+ * Leitura e geracao de GTFS (.zip), normalizacao de horarios,
+ * duracao padrao, sugestao de retorno pelo outro sentido,
+ * calendar_dates.txt e pre-verificacao detalhada de erros.
  */
 
 const GtfsEngine = (() => {
-  // ==================== UTILITARIOS DE TEMPO E DISTANCIA ====================
+  // ==================== UTILITARIOS DE TEMPO ====================
 
   function timeToSeconds(str) {
     if (!str) return null;
     const clean = String(str).trim();
-    const parts = clean.split(':').map(Number);
-    if (parts.length < 2 || parts.some(isNaN)) return null;
-    const h = parts[0];
-    const m = parts[1];
-    const s = parts[2] || 0;
-    return h * 3600 + m * 60 + s;
+    const m = clean.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (!m) return null;
+    const h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const s = m[3] ? parseInt(m[3], 10) : 0;
+    if (h < 0 || h > 29 || min < 0 || min > 59 || s < 0 || s > 59) return null;
+    return h * 3600 + min * 60 + s;
+  }
+
+  function normalizeTimeInput(raw) {
+    if (raw === null || raw === undefined) return null;
+    const clean = String(raw).trim().replace(/[^\d:]/g, '');
+    if (!clean) return null;
+
+    let h = 0;
+    let m = 0;
+
+    if (clean.includes(':')) {
+      const parts = clean.split(':');
+      if (parts.length < 2) return null;
+      const hs = parts[0];
+      const ms = parts[1];
+      if (hs === '' || ms === '') return null;
+      h = parseInt(hs, 10);
+      m = parseInt(ms.slice(0, 2), 10);
+    } else {
+      const d = clean;
+      if (d.length === 1 || d.length === 2) {
+        h = parseInt(d, 10);
+        m = 0;
+      } else if (d.length === 3) {
+        h = parseInt(d.slice(0, 1), 10);
+        m = parseInt(d.slice(1, 3), 10);
+      } else if (d.length >= 4) {
+        h = parseInt(d.slice(0, 2), 10);
+        m = parseInt(d.slice(2, 4), 10);
+      }
+    }
+
+    if (isNaN(h) || isNaN(m) || h < 0 || h > 29 || m < 0 || m > 59) {
+      return null;
+    }
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
 
   function secondsToGtfsTime(totalSec) {
@@ -41,6 +79,13 @@ const GtfsEngine = (() => {
     return Math.round((s2 - s1) / 60);
   }
 
+  function addMinutesToTime(dep, minutes) {
+    const s1 = timeToSeconds(dep);
+    const m = Number(minutes);
+    if (s1 === null || isNaN(m) || m <= 0) return null;
+    return secondsToHHMM(s1 + Math.round(m) * 60);
+  }
+
   function sortTimetable(timetable) {
     if (!Array.isArray(timetable)) return [];
     timetable.sort((a, b) => {
@@ -64,6 +109,111 @@ const GtfsEngine = (() => {
     return up.includes('VOLTA') ? 1 : 0;
   }
 
+  function inferDefaultDuration(variation) {
+    if (variation && variation.default_duration && Number(variation.default_duration) > 0) {
+      return Math.round(Number(variation.default_duration));
+    }
+    const counts = new Map();
+    for (const r of (variation?.timetable || [])) {
+      const d = calcDurationMinutes(r.departure, r.arrival);
+      if (d !== null && d > 0 && d <= 360) {
+        counts.set(d, (counts.get(d) || 0) + 1);
+      }
+    }
+    if (!counts.size) return 20;
+    let bestDur = 20;
+    let bestCnt = -1;
+    for (const [dur, cnt] of counts.entries()) {
+      if (cnt > bestCnt) {
+        bestCnt = cnt;
+        bestDur = dur;
+      }
+    }
+    return bestDur;
+  }
+
+  function findOppositeVariation(feed, variation) {
+    if (!feed || !variation) return null;
+    const sameRoute = (feed.variations || []).filter(
+      (x) => x.route_id === variation.route_id && x.id !== variation.id
+    );
+    if (!sameRoute.length) return null;
+
+    if (variation.linked_origin_id === '__NONE__') return null;
+    if (variation.linked_origin_id) {
+      const explicit = sameRoute.find((x) => x.id === variation.linked_origin_id);
+      if (explicit) return explicit;
+    }
+
+    const nameUp = String(variation.name || variation.id || '').toUpperCase();
+    const isVolta = nameUp.includes('VOLTA');
+    const isIda = nameUp.includes('IDA');
+
+    // Tenta casar sufixo identico (ex: IDA-MANHA <-> VOLTA-MANHA)
+    if (isVolta) {
+      const expected = nameUp.replace('VOLTA', 'IDA');
+      const exact = sameRoute.find((x) => String(x.name || '').toUpperCase() === expected);
+      if (exact) return exact;
+      const anyIda = sameRoute.find((x) => String(x.name || '').toUpperCase() === 'IDA')
+        || sameRoute.find((x) => String(x.name || '').toUpperCase().includes('IDA'));
+      if (anyIda) return anyIda;
+    } else if (isIda) {
+      const expected = nameUp.replace('IDA', 'VOLTA');
+      const exact = sameRoute.find((x) => String(x.name || '').toUpperCase() === expected);
+      if (exact) return exact;
+      const anyVolta = sameRoute.find((x) => String(x.name || '').toUpperCase() === 'VOLTA')
+        || sameRoute.find((x) => String(x.name || '').toUpperCase().includes('VOLTA'));
+      if (anyVolta) return anyVolta;
+    }
+
+    const oppDir = (variation.direction_id ?? inferDirectionId(nameUp)) === 0 ? 1 : 0;
+    const byDir = sameRoute.find((x) => (x.direction_id ?? inferDirectionId(x.name || x.id)) === oppDir);
+    return byDir || sameRoute[0];
+  }
+
+  function suggestNextDepartureFromOpposite(currentVar, oppVar, serviceId) {
+    if (!oppVar || !Array.isArray(oppVar.timetable)) return null;
+    const oppArrivals = oppVar.timetable
+      .filter((r) => r.service_id === serviceId)
+      .map((r) => ({ arrSec: timeToSeconds(r.arrival), arrStr: r.arrival, depStr: r.departure }))
+      .filter((x) => x.arrSec !== null)
+      .sort((a, b) => a.arrSec - b.arrSec);
+
+    if (!oppArrivals.length) return null;
+
+    const currentDeps = (currentVar.timetable || [])
+      .filter((r) => r.service_id === serviceId)
+      .map((r) => timeToSeconds(r.departure))
+      .filter((s) => s !== null);
+
+    const usedIdx = new Set();
+    for (const item of oppArrivals) {
+      // Procura se ja existe uma partida no sentido atual proxima dessa chegada (-2 a +15 min)
+      let matched = -1;
+      for (let i = 0; i < currentDeps.length; i++) {
+        if (usedIdx.has(i)) continue;
+        const diffMin = (currentDeps[i] - item.arrSec) / 60;
+        if (diffMin >= -2 && diffMin <= 15) {
+          matched = i;
+          break;
+        }
+      }
+      if (matched >= 0) {
+        usedIdx.add(matched);
+      } else {
+        return {
+          departure: secondsToHHMM(item.arrSec),
+          sourceDep: item.depStr,
+          sourceArr: item.arrStr,
+          sourceVarId: oppVar.id
+        };
+      }
+    }
+    return null;
+  }
+
+  // ==================== DISTANCIA E GEOMETRIA ====================
+
   function haversineMeters(lat1, lon1, lat2, lon2) {
     const R = 6371000;
     const toRad = (d) => (d * Math.PI) / 180;
@@ -82,6 +232,43 @@ const GtfsEngine = (() => {
       total += haversineMeters(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]);
     }
     return total;
+  }
+
+  function calcVariationDistanceMeters(variation, stopsMap) {
+    if (variation?.shape && variation.shape.length >= 2) {
+      return polylineLengthMeters(variation.shape);
+    }
+    const ids = variation?.stop_ids || [];
+    let total = 0;
+    for (let i = 0; i < ids.length - 1; i++) {
+      const a = stopsMap.get(String(ids[i]));
+      const b = stopsMap.get(String(ids[i + 1]));
+      if (a && b) total += haversineMeters(a.stop_lat, a.stop_lon, b.stop_lat, b.stop_lon);
+    }
+    return total;
+  }
+
+  function pointToPolylineMeters(lat, lon, coords) {
+    if (!coords || coords.length < 2) return Infinity;
+    let best = Infinity;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const [lat1, lon1] = coords[i];
+      const [lat2, lon2] = coords[i + 1];
+      const cosLat = Math.cos(((lat1 + lat2) / 2) * Math.PI / 180);
+      const dx = (lon2 - lon1) * cosLat;
+      const dy = lat2 - lat1;
+      const lenSq = dx * dx + dy * dy;
+      let t = 0;
+      if (lenSq > 0) {
+        t = ((lon - lon1) * cosLat * dx + (lat - lat1) * dy) / lenSq;
+        t = Math.max(0, Math.min(1, t));
+      }
+      const pLat = lat1 + t * (lat2 - lat1);
+      const pLon = lon1 + t * (lon2 - lon1);
+      const d = haversineMeters(lat, lon, pLat, pLon);
+      if (d < best) best = d;
+    }
+    return best;
   }
 
   function cleanStopHeadsign(stopName) {
@@ -233,7 +420,10 @@ const GtfsEngine = (() => {
     }
 
     const variations = Array.from(variationMap.values());
-    variations.forEach((v) => sortTimetable(v.timetable));
+    variations.forEach((v) => {
+      sortTimetable(v.timetable);
+      v.default_duration = inferDefaultDuration(v);
+    });
     variations.sort((a, b) => a.route_id.localeCompare(b.route_id) || a.id.localeCompare(b.id));
 
     const agency = agencyRows.length
@@ -322,15 +512,9 @@ const GtfsEngine = (() => {
 
     const stopsMap = new Map(feed.stops.map((s) => [String(s.stop_id), s]));
 
-    // 1. agency.txt
-    const agencyHeaders = ['agency_id', 'agency_name', 'agency_url', 'agency_timezone', 'agency_lang'];
-    zip.file('agency.txt', toCsvText(agencyHeaders, feed.agency));
+    zip.file('agency.txt', toCsvText(['agency_id', 'agency_name', 'agency_url', 'agency_timezone', 'agency_lang'], feed.agency));
+    zip.file('calendar.txt', toCsvText(['service_id', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'start_date', 'end_date'], feed.calendar));
 
-    // 2. calendar.txt
-    const calHeaders = ['service_id', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'start_date', 'end_date'];
-    zip.file('calendar.txt', toCsvText(calHeaders, feed.calendar));
-
-    // 3. calendar_dates.txt (quando houver excecoes/feriados cadastrados)
     const calDates = (feed.calendar_dates || [])
       .filter((cd) => cd.service_id && cd.date)
       .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.service_id).localeCompare(String(b.service_id)));
@@ -338,24 +522,27 @@ const GtfsEngine = (() => {
       zip.file('calendar_dates.txt', toCsvText(['service_id', 'date', 'exception_type'], calDates));
     }
 
-    // 4. feed_info.txt
-    const fiHeaders = ['feed_publisher_name', 'feed_publisher_url', 'feed_lang', 'feed_start_date', 'feed_end_date', 'feed_version', 'feed_contact_email', 'feed_contact_url'];
-    zip.file('feed_info.txt', toCsvText(fiHeaders, [feed.feed_info]));
+    zip.file('feed_info.txt', toCsvText(['feed_publisher_name', 'feed_publisher_url', 'feed_lang', 'feed_start_date', 'feed_end_date', 'feed_version', 'feed_contact_email', 'feed_contact_url'], [feed.feed_info]));
 
-    // 5. routes.txt
-    const routeHeaders = ['route_id', 'agency_id', 'route_short_name', 'route_long_name', 'route_type', 'route_color', 'route_text_color'];
     const cleanRoutes = feed.routes.map((r) => ({
-      ...r,
+      route_id: r.route_id,
+      agency_id: r.agency_id,
+      route_short_name: r.route_short_name,
+      route_long_name: r.route_long_name,
+      route_type: r.route_type || '3',
       route_color: String(r.route_color || '001a67').replace('#', ''),
       route_text_color: String(r.route_text_color || 'FFFFFF').replace('#', '')
     }));
-    zip.file('routes.txt', toCsvText(routeHeaders, cleanRoutes));
+    zip.file('routes.txt', toCsvText(['route_id', 'agency_id', 'route_short_name', 'route_long_name', 'route_type', 'route_color', 'route_text_color'], cleanRoutes));
 
-    // 6. stops.txt
-    const stopHeaders = ['stop_id', 'stop_name', 'stop_lat', 'stop_lon'];
-    zip.file('stops.txt', toCsvText(stopHeaders, feed.stops));
+    const cleanStops = feed.stops.map((s) => ({
+      stop_id: s.stop_id,
+      stop_name: s.stop_name,
+      stop_lat: s.stop_lat,
+      stop_lon: s.stop_lon
+    }));
+    zip.file('stops.txt', toCsvText(['stop_id', 'stop_name', 'stop_lat', 'stop_lon'], cleanStops));
 
-    // 7. trips.txt, stop_times.txt, shapes.txt
     const tripsOut = [];
     const stopTimesOut = [];
     const shapesOut = [];
@@ -442,7 +629,7 @@ const GtfsEngine = (() => {
     return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   }
 
-  // ==================== CALCULO DE VIAGENS PARA O VISUALIZADOR ====================
+  // ==================== INDICE DE VIAGENS PARA O VISUALIZADOR ====================
 
   function buildStopScheduleIndex(feed) {
     const stopsMap = new Map(feed.stops.map((s) => [String(s.stop_id), s]));
@@ -529,69 +716,314 @@ const GtfsEngine = (() => {
     return byStop;
   }
 
-  // ==================== VERIFICACAO DO FEED ====================
+  // ==================== PRE-VERIFICACAO DETALHADA DO FEED ====================
 
   function validateFeed(feed) {
     const items = [];
-    const routeIds = new Set(feed.routes.map((r) => r.route_id));
-    const stopIds = new Set(feed.stops.map((s) => s.stop_id));
-    const serviceIds = new Set(feed.calendar.map((c) => c.service_id));
+    const add = (level, category, msg, detail = '') => items.push({ level, category, msg, detail });
 
-    if (!feed.agency.length) items.push({ level: 'error', msg: 'Nenhuma empresa operadora cadastrada em agency.txt.' });
-    if (!feed.calendar.length) items.push({ level: 'error', msg: 'Nenhum calendário de serviço cadastrado em calendar.txt.' });
-    if (!feed.routes.length) items.push({ level: 'error', msg: 'Nenhuma linha cadastrada.' });
-    if (!feed.stops.length) items.push({ level: 'error', msg: 'Nenhum ponto de ônibus cadastrado.' });
+    const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const isValidDate = (d) => /^\d{8}$/.test(String(d || '').trim());
 
-    const routesWithVar = new Set(feed.variations.map((v) => v.route_id));
-    const orphanRoutes = feed.routes.filter((r) => !routesWithVar.has(r.route_id));
-    if (orphanRoutes.length) {
-      items.push({ level: 'warn', msg: `${orphanRoutes.length} linha(s) sem variações: ${orphanRoutes.map((r) => r.route_short_name).join(', ')}.` });
-    }
-
-    let missingShape = 0;
-    let missingStops = 0;
-    let missingTT = 0;
-    let invalidServiceRefs = 0;
-    let missingStopRefs = 0;
-    const usedStops = new Set();
-
-    for (const v of feed.variations) {
-      if (!routeIds.has(v.route_id)) {
-        items.push({ level: 'error', msg: `Variação "${v.id}" aponta para linha inexistente "${v.route_id}".` });
-      }
-      if (!v.shape || v.shape.length < 2) missingShape++;
-      if (!v.stop_ids || v.stop_ids.length < 2) missingStops++;
-      if (!v.timetable || v.timetable.length === 0) missingTT++;
-      for (const sid of (v.stop_ids || [])) {
-        if (!stopIds.has(String(sid))) missingStopRefs++;
-        else usedStops.add(String(sid));
-      }
-      for (const row of (v.timetable || [])) {
-        if (!serviceIds.has(row.service_id)) invalidServiceRefs++;
+    // 1. Configuracoes e Operadoras
+    if (!feed.agency?.length) {
+      add('error', 'Configuração', 'Nenhuma operadora cadastrada em agency.txt.');
+    } else {
+      const seenAg = new Set();
+      for (const a of feed.agency) {
+        if (!a.agency_name?.trim()) add('error', 'Configuração', `Operadora "${a.agency_id}" sem agency_name.`);
+        if (!a.agency_url?.trim()) add('warn', 'Configuração', `Operadora "${a.agency_id}" sem agency_url.`);
+        if (seenAg.has(a.agency_id)) add('error', 'Duplicidade', `agency_id duplicado: "${a.agency_id}".`);
+        seenAg.add(a.agency_id);
       }
     }
 
+    const fi = feed.feed_info || {};
+    if (!fi.feed_publisher_name?.trim()) add('warn', 'Configuração', 'Campo feed_publisher_name vazio em feed_info.txt.');
+    if (!isValidDate(fi.feed_start_date) || !isValidDate(fi.feed_end_date)) {
+      add('warn', 'Vigência', 'Datas de feed_info.txt ausentes ou fora do formato YYYYMMDD.');
+    } else {
+      if (fi.feed_start_date > fi.feed_end_date) {
+        add('error', 'Vigência', `feed_start_date (${fi.feed_start_date}) é posterior a feed_end_date (${fi.feed_end_date}).`);
+      }
+      if (fi.feed_end_date < todayStr) {
+        add('warn', 'Vigência', `Feed expirado em ${fi.feed_end_date}. Atualize a vigência antes de publicar.`);
+      }
+    }
+
+    // 2. Calendarios e Feriados
+    const serviceIds = new Set();
+    if (!feed.calendar?.length) {
+      add('error', 'Calendário', 'Nenhum calendário cadastrado em calendar.txt.');
+    } else {
+      for (const c of feed.calendar) {
+        if (serviceIds.has(c.service_id)) {
+          add('error', 'Duplicidade', `service_id duplicado em calendar.txt: "${c.service_id}".`);
+        }
+        serviceIds.add(c.service_id);
+        const daysSum = c.monday + c.tuesday + c.wednesday + c.thursday + c.friday + c.saturday + c.sunday;
+        if (daysSum === 0) {
+          add('warn', 'Calendário', `Calendário "${c.service_id}" não possui nenhum dia da semana ativo.`);
+        }
+        if (!isValidDate(c.start_date) || !isValidDate(c.end_date)) {
+          add('error', 'Calendário', `Datas inválidas no calendário "${c.service_id}" (${c.start_date} a ${c.end_date}).`);
+        } else if (c.start_date > c.end_date) {
+          add('error', 'Calendário', `Data inicial maior que final no calendário "${c.service_id}".`);
+        }
+      }
+    }
+
+    const seenCalDates = new Set();
     for (const cd of (feed.calendar_dates || [])) {
       if (!serviceIds.has(cd.service_id)) {
-        items.push({ level: 'error', msg: `Exceção de feriado na data ${cd.date} usa service_id inexistente "${cd.service_id}".` });
+        add('error', 'Feriados', `Exceção na data ${cd.date} referencia service_id inexistente "${cd.service_id}".`);
+      }
+      if (!isValidDate(cd.date)) {
+        add('error', 'Feriados', `Data inválida em calendar_dates.txt: "${cd.date}".`);
+      }
+      const key = `${cd.date}::${cd.service_id}`;
+      if (seenCalDates.has(key)) {
+        add('error', 'Duplicidade', `Exceção duplicada em calendar_dates.txt para ${cd.date} / "${cd.service_id}".`);
+      }
+      seenCalDates.add(key);
+    }
+
+    // 3. Linhas (routes.txt)
+    const routeIds = new Set();
+    const routesMap = new Map();
+    if (!feed.routes?.length) {
+      add('error', 'Linha', 'Nenhuma linha cadastrada em routes.txt.');
+    } else {
+      for (const r of feed.routes) {
+        if (routeIds.has(r.route_id)) {
+          add('error', 'Duplicidade', `route_id duplicado: "${r.route_id}".`);
+        }
+        routeIds.add(r.route_id);
+        routesMap.set(r.route_id, r);
+        if (!r.route_short_name?.trim() && !r.route_long_name?.trim()) {
+          add('error', 'Linha', `Linha "${r.route_id}" sem nome curto nem nome completo.`);
+        }
+        const hex = String(r.route_color || '').replace('#', '');
+        if (hex && !/^[0-9a-fA-F]{6}$/.test(hex)) {
+          add('warn', 'Linha', `Linha "${r.route_id}" com cor hexadecimal inválida: "${r.route_color}".`);
+        }
       }
     }
 
-    if (missingShape) items.push({ level: 'warn', msg: `${missingShape} variação(ões) sem traçado de shape desenhado.` });
-    if (missingStops) items.push({ level: 'error', msg: `${missingStops} variação(ões) com menos de 2 pontos de ônibus selecionados.` });
-    if (missingTT) items.push({ level: 'warn', msg: `${missingTT} variação(ões) sem nenhum horário na tabela.` });
-    if (missingStopRefs) items.push({ level: 'error', msg: `${missingStopRefs} referência(s) a pontos de ônibus excluídos nas variações.` });
-    if (invalidServiceRefs) items.push({ level: 'error', msg: `${invalidServiceRefs} horário(s) usando service_id que não existe em calendar.txt.` });
-
-    const unusedStops = feed.stops.length - usedStops.size;
-    if (unusedStops > 0) {
-      items.push({ level: 'warn', msg: `${unusedStops} ponto(s) de ônibus cadastrados não estão vinculados a nenhuma linha.` });
+    const routesWithVar = new Set((feed.variations || []).map((v) => v.route_id));
+    const orphanRoutes = (feed.routes || []).filter((r) => !routesWithVar.has(r.route_id));
+    if (orphanRoutes.length) {
+      add(
+        'warn',
+        'Linha',
+        `${orphanRoutes.length} linha(s) sem nenhuma variação cadastrada.`,
+        orphanRoutes.map((r) => r.route_short_name || r.route_id).join(', ')
+      );
     }
 
+    // 4. Pontos de Onibus (stops.txt) e duplicidade espacial (< 3 m)
+    const stopIds = new Set();
+    const stopsMap = new Map();
+    if (!feed.stops?.length) {
+      add('error', 'Parada', 'Nenhum ponto de ônibus cadastrado em stops.txt.');
+    } else {
+      for (const s of feed.stops) {
+        const sid = String(s.stop_id);
+        if (stopIds.has(sid)) {
+          add('error', 'Duplicidade', `stop_id duplicado: "${sid}".`);
+        }
+        stopIds.add(sid);
+        stopsMap.set(sid, s);
+        if (!s.stop_name?.trim()) {
+          add('warn', 'Parada', `Ponto #${sid} sem stop_name preenchido.`);
+        }
+        if (
+          isNaN(s.stop_lat) || isNaN(s.stop_lon) ||
+          Math.abs(s.stop_lat) > 90 || Math.abs(s.stop_lon) > 180 ||
+          (s.stop_lat === 0 && s.stop_lon === 0)
+        ) {
+          add('error', 'Parada', `Coordenadas inválidas no ponto #${sid} (${s.stop_lat}, ${s.stop_lon}).`);
+        }
+      }
+
+      // Paradas fisicamente sobrepostas (< 3 m)
+      const nearPairs = [];
+      const stopsArr = feed.stops;
+      for (let i = 0; i < stopsArr.length; i++) {
+        for (let j = i + 1; j < stopsArr.length; j++) {
+          const a = stopsArr[i];
+          const b = stopsArr[j];
+          if (Math.abs(a.stop_lat - b.stop_lat) > 0.00005 || Math.abs(a.stop_lon - b.stop_lon) > 0.00005) continue;
+          const dist = haversineMeters(a.stop_lat, a.stop_lon, b.stop_lat, b.stop_lon);
+          if (dist < 3) {
+            nearPairs.push(`#${a.stop_id} (${a.stop_name}) e #${b.stop_id} (${b.stop_name}) a ${dist.toFixed(1)}m`);
+          }
+        }
+      }
+      if (nearPairs.length) {
+        add(
+          'warn',
+          'Duplicidade',
+          `${nearPairs.length} par(es) de pontos muito próximos (< 3m).`,
+          nearPairs.slice(0, 12).join('; ') + (nearPairs.length > 12 ? ` ... (+${nearPairs.length - 12})` : '')
+        );
+      }
+    }
+
+    // 5. Variacoes, shapes, paradas, duplicidades de horario e velocidade media
+    const usedStops = new Set();
+    const seenVarIds = new Set();
+
+    for (const v of (feed.variations || [])) {
+      const rObj = routesMap.get(v.route_id);
+      const vLabel = rObj ? `${rObj.route_short_name} / ${v.id}` : v.id;
+
+      if (seenVarIds.has(v.id)) {
+        add('error', 'Duplicidade', `ID de variação/shape duplicado: "${v.id}".`);
+      }
+      seenVarIds.add(v.id);
+
+      if (!routeIds.has(v.route_id)) {
+        add('error', 'Variação', `Variação "${v.id}" aponta para route_id inexistente "${v.route_id}".`);
+      }
+
+      const hasShape = Boolean(v.shape && v.shape.length >= 2);
+      if (!hasShape) {
+        add('warn', 'Shape', `Variação "${vLabel}" está sem traçado de shape desenhado.`);
+      }
+
+      const sids = (v.stop_ids || []).map(String);
+      if (sids.length < 2) {
+        add('error', 'Parada', `Variação "${vLabel}" possui menos de 2 paradas (${sids.length}).`);
+      }
+
+      const missingRefs = [];
+      const consecDups = [];
+      const farStops = [];
+
+      sids.forEach((sid, idx) => {
+        if (!stopIds.has(sid)) {
+          missingRefs.push(`#${sid}`);
+        } else {
+          usedStops.add(sid);
+          const stopObj = stopsMap.get(sid);
+          if (hasShape && stopObj) {
+            const distToShape = pointToPolylineMeters(stopObj.stop_lat, stopObj.stop_lon, v.shape);
+            if (distToShape > 150) {
+              farStops.push(`#${sid} (${Math.round(distToShape)}m)`);
+            }
+          }
+        }
+        if (idx > 0 && sid === sids[idx - 1]) {
+          consecDups.push(`#${sid} (posições ${idx} e ${idx + 1})`);
+        }
+      });
+
+      if (missingRefs.length) {
+        add('error', 'Parada', `Variação "${vLabel}" referencia ponto(s) excluído(s).`, missingRefs.join(', '));
+      }
+      if (consecDups.length) {
+        add('warn', 'Duplicidade', `Variação "${vLabel}" tem parada repetida consecutivamente.`, consecDups.join(', '));
+      }
+      if (farStops.length) {
+        add('warn', 'Shape', `Variação "${vLabel}" tem ${farStops.length} parada(s) a mais de 150m do shape.`, farStops.slice(0, 10).join(', ') + (farStops.length > 10 ? ` ... (+${farStops.length - 10})` : ''));
+      }
+
+      const tt = v.timetable || [];
+      if (!tt.length) {
+        add('warn', 'Horário', `Variação "${vLabel}" não possui nenhum horário cadastrado.`);
+        continue;
+      }
+
+      const distMeters = calcVariationDistanceMeters(v, stopsMap);
+      const distKm = distMeters / 1000;
+      const seenTrips = new Map();
+
+      for (const row of tt) {
+        const svc = row.service_id;
+        if (!serviceIds.has(svc)) {
+          add('error', 'Calendário', `Variação "${vLabel}" (${row.departure}) usa service_id inexistente "${svc}".`);
+        }
+
+        const tDep = timeToSeconds(row.departure);
+        const tArr = timeToSeconds(row.arrival);
+        if (tDep === null || tArr === null) {
+          add('error', 'Horário', `Horário inválido em "${vLabel}" (${svc}): partida="${row.departure}", chegada="${row.arrival}".`);
+          continue;
+        }
+
+        const tripKey = `${svc}::${row.departure}`;
+        seenTrips.set(tripKey, (seenTrips.get(tripKey) || 0) + 1);
+
+        let durSec = tArr - tDep;
+        if (durSec < 0) durSec += 86400;
+        const durMin = durSec / 60;
+
+        if (durSec === 0) {
+          add('error', 'Horário', `Duração zero em "${vLabel}" (${svc} ${row.departure} -> ${row.arrival}).`);
+          continue;
+        }
+        if (durMin > 240) {
+          add('warn', 'Horário', `Duração acima de 4h (${Math.round(durMin)} min) em "${vLabel}" (${svc} ${row.departure} -> ${row.arrival}). Verifique se chegada não está invertida.`);
+        }
+
+        if (distKm >= 0.3) {
+          const speedKmh = distKm / (durSec / 3600);
+          if (speedKmh > 120) {
+            add(
+              'error',
+              'Velocidade',
+              `Velocidade irreal (${speedKmh.toFixed(1)} km/h) em "${vLabel}"`,
+              `${svc} | ${row.departure} -> ${row.arrival} (${distKm.toFixed(2)} km em ${Math.round(durMin)} min).`
+            );
+          } else if (speedKmh > 80) {
+            add(
+              'warn',
+              'Velocidade',
+              `Velocidade alta (${speedKmh.toFixed(1)} km/h) em "${vLabel}"`,
+              `${svc} | ${row.departure} -> ${row.arrival} (${distKm.toFixed(2)} km em ${Math.round(durMin)} min).`
+            );
+          } else if (speedKmh < 5) {
+            add(
+              'warn',
+              'Velocidade',
+              `Velocidade muito baixa (${speedKmh.toFixed(1)} km/h) em "${vLabel}"`,
+              `${svc} | ${row.departure} -> ${row.arrival} (${distKm.toFixed(2)} km em ${Math.round(durMin)} min).`
+            );
+          }
+        }
+      }
+
+      const dupTripLabels = [];
+      for (const [k, cnt] of seenTrips.entries()) {
+        if (cnt > 1) {
+          const [svc, dep] = k.split('::');
+          dupTripLabels.push(`${svc} ${dep} (${cnt}x)`);
+        }
+      }
+      if (dupTripLabels.length) {
+        add('warn', 'Duplicidade', `Variação "${vLabel}" possui horário(s) de partida duplicado(s).`, dupTripLabels.join(', '));
+      }
+    }
+
+    // Pontos orfaos (listando ate 15)
+    const unusedStops = (feed.stops || []).filter((s) => !usedStops.has(String(s.stop_id)));
+    if (unusedStops.length > 0) {
+      add(
+        'warn',
+        'Parada',
+        `${unusedStops.length} ponto(s) de ônibus não são usados por nenhuma linha.`,
+        unusedStops.slice(0, 15).map((s) => `#${s.stop_id} (${s.stop_name})`).join(', ') +
+          (unusedStops.length > 15 ? ` ... (+${unusedStops.length - 15})` : '')
+      );
+    }
+
+    // Ordenar: erros primeiro, depois avisos, depois ok
+    const rank = { error: 0, warn: 1, ok: 2 };
+    items.sort((a, b) => rank[a.level] - rank[b.level]);
+
     if (!items.length) {
-      items.push({ level: 'ok', msg: 'Nenhum erro estrutural encontrado. O GTFS está pronto para exportação.' });
-    } else if (!items.some((i) => i.level === 'error')) {
-      items.unshift({ level: 'ok', msg: 'Sem erros críticos. Verifique apenas os avisos abaixo.' });
+      add('ok', 'Geral', 'Nenhum erro ou aviso encontrado. O GTFS está consistente para exportação.');
     }
 
     return items;
@@ -599,13 +1031,19 @@ const GtfsEngine = (() => {
 
   return {
     timeToSeconds,
+    normalizeTimeInput,
     secondsToGtfsTime,
     secondsToHHMM,
     calcDurationMinutes,
+    addMinutesToTime,
     sortTimetable,
     inferDirectionId,
+    inferDefaultDuration,
+    findOppositeVariation,
+    suggestNextDepartureFromOpposite,
     haversineMeters,
     polylineLengthMeters,
+    calcVariationDistanceMeters,
     cleanStopHeadsign,
     generateId,
     importGtfsZip,

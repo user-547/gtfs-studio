@@ -1,44 +1,102 @@
 /**
  * map-editor.js
- * Mapas interativos com Leaflet e Leaflet-Geoman
- * - Mapa base claro oficial da Esri (World_Light_Gray_Base + World_Light_Gray_Reference)
- * - Icones SVG de ponto de onibus
- * - Editor de shapes e paradas, gestao de pontos e visualizador GTFS
+ * Mapas interativos com Leaflet, Leaflet-Geoman e MapLibre GL (OpenFreeMap vetorial)
  */
 
 const MapEditor = (() => {
   const BUS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/><circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/></svg>`;
 
+  function hasWebGLSupport() {
+    try {
+      const c = document.createElement('canvas');
+      return Boolean(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (_) {
+      return false;
+    }
+  }
+
   function createBaseLayers() {
-    const esriGrayBase = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-      attribution: '&copy; Esri',
-      maxNativeZoom: 16,
-      maxZoom: 20
+    const canUseVector = Boolean(
+      hasWebGLSupport() &&
+      typeof window.maplibregl !== 'undefined' &&
+      typeof L.maplibreGL === 'function'
+    );
+
+    const osmLight = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap',
+      maxNativeZoom: 19,
+      maxZoom: 21,
+      className: 'tile-light-gray'
     });
-    const esriGrayLabels = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
-      attribution: '&copy; Esri',
-      maxNativeZoom: 16,
-      maxZoom: 20
-    });
-    const esriLightGroup = L.layerGroup([esriGrayBase, esriGrayLabels]);
 
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
-      maxZoom: 19
-    });
-    const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      attribution: '&copy; Esri',
-      maxZoom: 19
+      maxNativeZoom: 19,
+      maxZoom: 21
     });
 
-    return {
-      defaultLayer: esriLightGroup,
-      all: {
-        'Mapa Claro (Esri)': esriLightGroup,
-        'OpenStreetMap': osm,
-        'Satélite (Esri)': satellite
+    const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '&copy; Esri',
+      maxNativeZoom: 19,
+      maxZoom: 21
+    });
+
+    let vectorLight = null;
+    if (canUseVector) {
+      try {
+        vectorLight = L.maplibreGL({
+          style: 'https://tiles.openfreemap.org/styles/positron',
+          attribution: '&copy; OpenFreeMap &copy; OpenMapTiles &copy; OpenStreetMap',
+          interactive: false
+        });
+      } catch (err) {
+        console.warn('Falha ao iniciar OpenFreeMap vetorial, usando OSM Claro:', err);
+        vectorLight = null;
       }
+    }
+
+    const all = {};
+    if (vectorLight) {
+      all['Mapa Claro (Vetorial)'] = vectorLight;
+    }
+    all['OSM Claro (Cinza)'] = osmLight;
+    all['OpenStreetMap'] = osm;
+    all['Satélite (Esri)'] = satellite;
+
+    return {
+      defaultLayer: vectorLight || osmLight,
+      vectorLayer: vectorLight,
+      all
     };
+  }
+
+  function syncVectorCanvas(map) {
+    if (!map) return;
+    setTimeout(() => {
+      map.invalidateSize();
+      map.eachLayer((layer) => {
+        if (typeof layer.getMaplibreMap === 'function') {
+          try {
+            const gl = layer.getMaplibreMap();
+            if (gl && typeof gl.resize === 'function') gl.resize();
+          } catch (_) {}
+        }
+      });
+    }, 80);
+  }
+
+  function wireMapResizeEvents(map) {
+    map.on('baselayerchange', () => syncVectorCanvas(map));
+    map.on('resize', () => {
+      map.eachLayer((layer) => {
+        if (typeof layer.getMaplibreMap === 'function') {
+          try {
+            const gl = layer.getMaplibreMap();
+            if (gl && typeof gl.resize === 'function') gl.resize();
+          } catch (_) {}
+        }
+      });
+    });
   }
 
   function makeBusStopIcon({ selected = false, seqLabel = '', color = '#001a67' } = {}) {
@@ -69,7 +127,7 @@ const MapEditor = (() => {
   function initVariationMap(containerId, callbacks = {}) {
     varCallbacks = callbacks;
     if (varMap) {
-      setTimeout(() => varMap.invalidateSize(), 60);
+      syncVectorCanvas(varMap);
       return varMap;
     }
 
@@ -77,10 +135,13 @@ const MapEditor = (() => {
     varMap = L.map(containerId, {
       center: [-26.9078, -48.6619],
       zoom: 13,
+      minZoom: 2,
+      maxZoom: 20,
       layers: [base.defaultLayer],
       preferCanvas: false
     });
 
+    wireMapResizeEvents(varMap);
     L.control.layers(base.all, null, { position: 'topright' }).addTo(varMap);
     varMap.pm.setLang('pt_br');
 
@@ -102,6 +163,7 @@ const MapEditor = (() => {
       }
     });
 
+    syncVectorCanvas(varMap);
     return varMap;
   }
 
@@ -251,7 +313,7 @@ const MapEditor = (() => {
   }
 
   function invalidateVariationMap() {
-    if (varMap) setTimeout(() => varMap.invalidateSize(), 60);
+    syncVectorCanvas(varMap);
   }
 
   // ==================== MAPA 2: GESTAO DE PONTOS DE ONIBUS ====================
@@ -267,7 +329,7 @@ const MapEditor = (() => {
   function initStopsMap(containerId, callbacks = {}) {
     stopsCallbacks = callbacks;
     if (stopsMap) {
-      setTimeout(() => stopsMap.invalidateSize(), 60);
+      syncVectorCanvas(stopsMap);
       return stopsMap;
     }
 
@@ -275,9 +337,12 @@ const MapEditor = (() => {
     stopsMap = L.map(containerId, {
       center: [-26.9078, -48.6619],
       zoom: 13,
+      minZoom: 2,
+      maxZoom: 20,
       layers: [base.defaultLayer]
     });
 
+    wireMapResizeEvents(stopsMap);
     L.control.layers(base.all, null, { position: 'topright' }).addTo(stopsMap);
     stopsLayerGroup = L.layerGroup().addTo(stopsMap);
 
@@ -291,6 +356,7 @@ const MapEditor = (() => {
       }
     });
 
+    syncVectorCanvas(stopsMap);
     return stopsMap;
   }
 
@@ -358,7 +424,7 @@ const MapEditor = (() => {
   }
 
   function invalidateStopsMap() {
-    if (stopsMap) setTimeout(() => stopsMap.invalidateSize(), 60);
+    syncVectorCanvas(stopsMap);
   }
 
   // ==================== MAPA 3: VISUALIZADOR GTFS ====================
@@ -372,7 +438,7 @@ const MapEditor = (() => {
   function initViewerMap(containerId, callbacks = {}) {
     viewerCallbacks = callbacks;
     if (viewerMap) {
-      setTimeout(() => viewerMap.invalidateSize(), 60);
+      syncVectorCanvas(viewerMap);
       return viewerMap;
     }
 
@@ -380,13 +446,17 @@ const MapEditor = (() => {
     viewerMap = L.map(containerId, {
       center: [-26.9078, -48.6619],
       zoom: 13,
+      minZoom: 2,
+      maxZoom: 20,
       layers: [base.defaultLayer]
     });
 
+    wireMapResizeEvents(viewerMap);
     L.control.layers(base.all, null, { position: 'topright' }).addTo(viewerMap);
     viewerShapeGroup = L.layerGroup().addTo(viewerMap);
     viewerStopsGroup = L.layerGroup().addTo(viewerMap);
 
+    syncVectorCanvas(viewerMap);
     return viewerMap;
   }
 
@@ -441,7 +511,6 @@ const MapEditor = (() => {
         boundsPts.push(...shapeCoords);
       }
 
-      // Mostrar somente as paradas desta viagem com ordem e horario previsto
       (selectedTrip.stopTimeline || []).forEach((stItem) => {
         const stop = stopsMap.get(String(stItem.stop_id));
         if (!stop) return;
@@ -451,7 +520,7 @@ const MapEditor = (() => {
         const icon = makeBusStopIcon({
           selected: true,
           seqLabel: String(stItem.stop_sequence),
-          color: isOriginStop ? '#ee8c00' : hexColor
+          color: isOriginStop ? '#1a378e' : hexColor
         });
 
         const marker = L.marker([stop.stop_lat, stop.stop_lon], {
@@ -471,7 +540,6 @@ const MapEditor = (() => {
         marker.addTo(viewerStopsGroup);
       });
     } else {
-      // Mostrar todos os pontos de onibus do feed
       for (const stop of allStops) {
         const isSel = String(stop.stop_id) === String(selectedStopId);
         boundsPts.push([stop.stop_lat, stop.stop_lon]);
@@ -513,7 +581,7 @@ const MapEditor = (() => {
   }
 
   function invalidateViewerMap() {
-    if (viewerMap) setTimeout(() => viewerMap.invalidateSize(), 60);
+    syncVectorCanvas(viewerMap);
   }
 
   return {
