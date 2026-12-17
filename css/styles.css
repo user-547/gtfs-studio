@@ -1485,7 +1485,7 @@ input:focus, select:focus {
 .tt-table-wrap {
   flex: 1;
   overflow: auto;
-  padding: 14px 16px;
+  padding: 0 16px 14px;
   background: var(--surface);
 }
 
