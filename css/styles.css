@@ -2005,3 +2005,14 @@ input:focus, select:focus {
   background: var(--danger-soft) !important;
   color: var(--danger) !important;
 }
+
+/* ==================== MAPA CLARO (MAPLIBRE GL) ==================== */
+.leaflet-container .maplibregl-map,
+.leaflet-container .maplibregl-canvas-container,
+.leaflet-container .maplibregl-canvas {
+  pointer-events: none !important;
+}
+
+.leaflet-tile-pane .tile-light-gray {
+  filter: grayscale(88%) brightness(1.06) contrast(0.92);
+}
